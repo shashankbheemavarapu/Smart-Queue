@@ -5,7 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 import '../../models/restaurant_mock.dart';
-import '../../services/api_service.dart';
+import '../../services/osm_places_service.dart';
 import 'restaurant_details_screen.dart';
 
 class SmartDiningQueueScreen extends StatefulWidget {
@@ -24,7 +24,11 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
   bool _hasError = false;
   bool _locationDisabled = false;
 
-  final List<RestaurantMock> _featuredRestaurants = mockRestaurants.sublist(0, 6);
+  final OsmPlacesService _placesService = OsmPlacesService();
+  List<RestaurantMock> _restaurants = List<RestaurantMock>.from(mockRestaurants);
+  List<RestaurantMock> get _featuredRestaurants =>
+      _restaurants.take(6).toList();
+  bool _usingDemoFallback = false;
 
   @override
   void initState() {
@@ -45,12 +49,69 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
       _isLoading = true;
       _hasError = false;
       _locationDisabled = false;
+      _usingDemoFallback = false;
     });
     try {
-      await ApiService.fetchRestaurants();
-    } catch (_) {}
-    if (mounted) {
-      setState(() => _isLoading = false);
+      final pos = await _placesService.getCurrentOrFallbackPosition();
+      final places = await _placesService.getNearbyPlaces(
+        position: pos,
+        categoryType: 'Restaurant',
+        radiusInMeters: 8000,
+      );
+      if (!mounted) return;
+      if (places.isNotEmpty) {
+        final mapped = places.take(12).toList().asMap().entries.map((entry) {
+          final i = entry.key;
+          final p = entry.value;
+          final base = mockRestaurants[i % mockRestaurants.length];
+          return RestaurantMock(
+            id: p.placeId,
+            name: p.name,
+            cuisine: base.cuisine,
+            location: p.address,
+            distanceKm: p.distanceInKm,
+            rating: p.rating,
+            imageUrl: base.imageUrl,
+            status: p.openNow ? 'OPEN NOW' : 'LIMITED SLOTS',
+            queueStatus: p.openNow ? 'Tables Available' : 'Moderate Crowd',
+            waitTimeMinutes: p.avgWaitMinutes,
+            preOrderAvailable: base.preOrderAvailable,
+            openingTime: base.openingTime,
+            lunchTimings: base.lunchTimings,
+            dinnerTimings: base.dinnerTimings,
+            twoSeaterStatus: base.twoSeaterStatus,
+            fourSeaterStatus: base.fourSeaterStatus,
+            familyTableStatus: base.familyTableStatus,
+            partyHallStatus: base.partyHallStatus,
+            forecastLunch: base.forecastLunch,
+            forecastEvening: base.forecastEvening,
+            forecastDinner: base.forecastDinner,
+            forecastLateNight: base.forecastLateNight,
+            facilities: base.facilities,
+            starters: base.starters,
+            mainCourse: base.mainCourse,
+            desserts: base.desserts,
+            beverages: base.beverages,
+          );
+        }).toList();
+        setState(() {
+          _restaurants = mapped;
+          _isLoading = false;
+        });
+        return;
+      }
+      setState(() {
+        _restaurants = List<RestaurantMock>.from(mockRestaurants);
+        _usingDemoFallback = true;
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _restaurants = List<RestaurantMock>.from(mockRestaurants);
+        _usingDemoFallback = true;
+        _isLoading = false;
+      });
     }
   }
 
@@ -205,13 +266,13 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) {
-                final rest = mockRestaurants[index];
+                final rest = _restaurants[index];
                 return RestaurantGridCard(restaurant: rest)
                     .animate(delay: (100 * index).ms)
                     .fade(duration: 450.ms)
                     .slideY(begin: 0.1, end: 0);
               },
-              childCount: mockRestaurants.length,
+              childCount: _restaurants.length,
             ),
           ),
         ),

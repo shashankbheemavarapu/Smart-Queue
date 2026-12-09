@@ -3,7 +3,10 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:smart_queue/screens/dashboard/home_dashboard.dart';
+import 'package:smart_queue/core/responsive/breakpoints.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
+import 'package:smart_queue/screens/auth/signup_screen.dart';
+import 'package:smart_queue/services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -30,6 +33,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   bool _isAnalyzing = false;
   double _buttonScale = 1.0;
 
+  final _authService = AuthService();
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
 
@@ -73,72 +77,382 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   }
 
   Future<void> _handleLogin() async {
+    final email = _phoneController.text.trim();
+    final password = _passwordController.text;
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+    if (email.isEmpty || !emailRegex.hasMatch(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a valid email address.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    if (password.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Password must be at least 6 characters.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _isAnalyzing = true;
     });
-    
-    // Accelerate particles
+
     _particleController.duration = const Duration(seconds: 5);
     _particleController.repeat();
     _loadingController.forward();
 
-    await Future.delayed(const Duration(milliseconds: 1500));
+    try {
+      await _authService.signInWithEmail(email, password);
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Sign in failed: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
 
-    if (!mounted) return;
-    
-    // Custom Page Transition
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 800),
-        pageBuilder: (context, animation, secondaryAnimation) => const HomeDashboard(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          var fade = Tween<double>(begin: 0.0, end: 1.0).animate(CurvedAnimation(parent: animation, curve: Curves.easeOut));
-          var scale = Tween<double>(begin: 0.95, end: 1.0).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
-          var slide = Tween<Offset>(begin: const Offset(0, 0.05), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
-          
-          return FadeTransition(
-            opacity: fade,
-            child: ScaleTransition(
-              scale: scale,
-              child: SlideTransition(
-                position: slide,
-                child: child,
+  void _resetLoadingVisuals() {
+    setState(() {
+      _isLoading = false;
+      _isAnalyzing = false;
+    });
+    _particleController.duration = const Duration(seconds: 20);
+    _particleController.repeat();
+    _loadingController.reverse();
+  }
+
+  Future<void> _handleGoogleSignIn() async {
+    if (_isLoading) return;
+    setState(() {
+      _isLoading = true;
+      _isAnalyzing = true;
+    });
+    try {
+      await _authService.signInWithGoogle();
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Google sign-in failed: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleGuestSignIn() async {
+    if (_isLoading) return;
+    setState(() {
+      _isLoading = true;
+      _isAnalyzing = true;
+    });
+    try {
+      await _authService.signInAsGuest();
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _resetLoadingVisuals();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Guest sign-in failed: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleDemoSignIn() async {
+    const demoPassword = String.fromEnvironment('DEMO_PASSWORD');
+    if (demoPassword.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Demo account password is not configured. Launch with --dart-define=DEMO_PASSWORD=<secret> or use Continue as Guest.',
+          ),
+        ),
+      );
+      return;
+    }
+    _phoneController.text = 'demo@smartqueue.app';
+    _passwordController.text = demoPassword;
+    await _handleLogin();
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final resetCtrl = TextEditingController(text: _phoneController.text.trim());
+    bool isSending = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Text('Reset Password'),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Enter your account email and we will send a password reset link.',
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: resetCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Email Address',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
               ),
             ),
+            actions: [
+              TextButton(
+                onPressed: isSending ? null : () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: isSending
+                    ? null
+                    : () async {
+                        final email = resetCtrl.text.trim();
+                        final valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                            .hasMatch(email);
+                        if (!valid) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Please enter a valid email address.'),
+                              backgroundColor: Colors.redAccent,
+                            ),
+                          );
+                          return;
+                        }
+                        setDialogState(() => isSending = true);
+                        try {
+                          await _authService.sendPasswordReset(email);
+                          if (!mounted) return;
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Password reset email sent to $email.',
+                              ),
+                              backgroundColor: Colors.green,
+                            ),
+                          );
+                        } on AuthException catch (e) {
+                          if (!mounted) return;
+                          setDialogState(() => isSending = false);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(e.message),
+                              backgroundColor: Colors.redAccent,
+                            ),
+                          );
+                        }
+                      },
+                child: isSending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Send Link'),
+              ),
+            ],
           );
         },
-      )
+      ),
     );
+    resetCtrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = context.isDesktop;
+
     return Scaffold(
       backgroundColor: const Color(0xFF030B17), // Deep space blue
       body: Stack(
         children: [
           // Background Animations
           _buildAnimatedBackground(),
-          
+
           // Main Content
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _buildLogoSection(),
-                    SizedBox(height: 40),
-                    _buildLoginCard(),
-                  ],
-                ),
-              ),
-            ),
+            child: isDesktop
+                ? ResponsiveCenter(
+                    maxWidth: 1200,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 5,
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: _buildDesktopBrandPanel(),
+                          ),
+                        ),
+                        const SizedBox(width: 32),
+                        Expanded(
+                          flex: 5,
+                          child: Center(
+                            child: DesktopScrollbar(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.symmetric(vertical: 32),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 420),
+                                  child: _buildLoginCard(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _buildLogoSection(),
+                            const SizedBox(height: 40),
+                            _buildLoginCard(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDesktopBrandPanel() {
+    return Container(
+      padding: const EdgeInsets.all(40),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(32),
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF0A84FF).withValues(alpha: 0.22),
+            const Color(0xFF00D1FF).withValues(alpha: 0.08),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(
+          color: const Color(0xFF00D1FF).withValues(alpha: 0.25),
+        ),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+          _buildLogoSection(alignLeft: true),
+          const SizedBox(height: 32),
+          Text(
+            'Real-time queue intelligence across hospitals, temples, dining & civic services.',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.8),
+              fontSize: 16,
+              height: 1.6,
+            ),
+          ),
+          const SizedBox(height: 28),
+          _buildBrandHighlight(FontAwesomeIcons.bolt, 'Instant digital smart tokens & QR passes'),
+          const SizedBox(height: 14),
+          _buildBrandHighlight(FontAwesomeIcons.clock, 'Live wait-time tracking & AI crowd forecasts'),
+          const SizedBox(height: 14),
+          _buildBrandHighlight(FontAwesomeIcons.locationDot, 'Nearby discovery powered by OpenStreetMap'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBrandHighlight(IconData icon, String text) {
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF00D1FF).withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: FaIcon(icon, color: const Color(0xFF00D1FF), size: 16),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.85),
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -157,8 +471,9 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
     );
   }
 
-  Widget _buildLogoSection() {
+  Widget _buildLogoSection({bool alignLeft = false}) {
     return Column(
+      crossAxisAlignment: alignLeft ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
         ScaleTransition(
           scale: _logoScaleAnim,
@@ -273,7 +588,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {},
+                      onPressed: _isLoading ? null : _showForgotPasswordDialog,
                       child: Text('Forgot Password?', style: TextStyle(color: Color(0xFF00D1FF), fontWeight: FontWeight.w600, fontSize: 13)),
                     ),
                   ),
@@ -304,14 +619,53 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                   ),
                   SizedBox(height: 24),
                   _buildGoogleButton(),
-                  SizedBox(height: 16),
-                  Center(
-                    child: TextButton(
-                      onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeDashboard())),
-                      child: Text('Continue as Guest', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w500)),
-                    ),
+                  SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: TextButton(
+                          onPressed: _isLoading ? null : _handleGuestSignIn,
+                          child: const Text('Continue as Guest', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w500)),
+                        ),
+                      ),
+                      Text('•', style: TextStyle(color: Colors.white.withValues(alpha: 0.35))),
+                      Flexible(
+                        child: TextButton(
+                          onPressed: _isLoading ? null : _handleDemoSignIn,
+                          child: const Text('Try demo account', style: TextStyle(color: Color(0xFF00D1FF), fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                    ],
                   ),
-                  _buildDemoCredentials(),
+                  SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'New to SmartQueue? ',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 13),
+                      ),
+                      TextButton(
+                        onPressed: _isLoading
+                            ? null
+                            : () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const SignupScreen()),
+                                );
+                              },
+                        child: const Text(
+                          'Create account',
+                          style: TextStyle(
+                            color: Color(0xFF00D1FF),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -324,9 +678,10 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   Widget _buildPhoneField() {
     return _CustomTextField(
       controller: _phoneController,
-      hint: 'Phone Number',
-      icon: FontAwesomeIcons.phone,
-      keyboardType: TextInputType.phone,
+      hint: 'Email Address',
+      icon: FontAwesomeIcons.envelope,
+      keyboardType: TextInputType.emailAddress,
+      textInputAction: TextInputAction.next,
     );
   }
 
@@ -338,11 +693,17 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
       isPassword: true,
       obscureText: _obscurePassword,
       onToggleVisibility: () => setState(() => _obscurePassword = !_obscurePassword),
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) {
+        if (!_isLoading) _handleLogin();
+      },
     );
   }
 
   Widget _buildContinueButton() {
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTapDown: (_) => setState(() => _buttonScale = 0.95),
       onTapUp: (_) {
         setState(() => _buttonScale = 1.0);
@@ -384,6 +745,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -398,7 +760,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () {},
+          onTap: _isLoading ? null : _handleGoogleSignIn,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -408,32 +770,6 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildDemoCredentials() {
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        title: Text('Demo Credentials', style: TextStyle(color: Colors.white54, fontSize: 12)),
-        childrenPadding: EdgeInsets.zero,
-        iconColor: Colors.white54,
-        collapsedIconColor: Colors.white54,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(8)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Phone: +1 234 567 8900', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                SizedBox(height: 4),
-                Text('Password: demo', style: TextStyle(color: Colors.white70, fontSize: 12)),
-              ],
-            ),
-          )
-        ],
       ),
     );
   }
@@ -447,6 +783,8 @@ class _CustomTextField extends StatefulWidget {
   final bool obscureText;
   final VoidCallback? onToggleVisibility;
   final TextInputType keyboardType;
+  final TextInputAction textInputAction;
+  final ValueChanged<String>? onSubmitted;
 
   const _CustomTextField({
     required this.controller,
@@ -456,6 +794,8 @@ class _CustomTextField extends StatefulWidget {
     this.obscureText = false,
     this.onToggleVisibility,
     this.keyboardType = TextInputType.text,
+    this.textInputAction = TextInputAction.next,
+    this.onSubmitted,
   });
 
   @override
@@ -483,6 +823,8 @@ class _CustomTextFieldState extends State<_CustomTextField> {
           controller: widget.controller,
           obscureText: widget.isPassword && widget.obscureText,
           keyboardType: widget.keyboardType,
+          textInputAction: widget.textInputAction,
+          onFieldSubmitted: widget.onSubmitted,
           style: TextStyle(color: Colors.white, fontSize: 15),
           decoration: InputDecoration(
             hintText: widget.hint,

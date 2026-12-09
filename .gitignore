@@ -44,10 +44,8 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Python / Backend
-**/venv/
-__pycache__/
-*.py[cod]
-
-# Nested Flutter build artifacts
-**/build/
+# Firebase / Environment secrets
+.env
+**/google-services.json
+**/GoogleService-Info.plist
+firebase_app_id_file.json

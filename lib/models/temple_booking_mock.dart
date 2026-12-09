@@ -73,7 +73,7 @@ final List<TempleBookingMock> mockTemples = [
     id: 't1',
     name: 'Tirumala Tirupati Temple',
     location: 'Tirupati, Andhra Pradesh',
-    imageUrl: 'http://127.0.0.1:8000/static/tirumala.png',
+    imageUrl: 'assets/images/tirumala.png',
     status: 'OPEN NOW',
     queueStatus: 'Moderate Crowd',
     waitTime: '18 min',

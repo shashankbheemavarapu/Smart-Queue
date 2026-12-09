@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/screens/auth/onboarding_screen.dart';
 
@@ -16,6 +17,7 @@ class _SplashScreenState extends State<SplashScreen>
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
+  Timer? _navigationTimer;
 
   @override
   void initState() {
@@ -35,7 +37,8 @@ class _SplashScreenState extends State<SplashScreen>
 
     _controller.forward();
 
-    Timer(const Duration(seconds: 3), () {
+    _navigationTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const OnboardingScreen()),
       );
@@ -44,6 +47,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   void dispose() {
+    _navigationTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -63,61 +67,74 @@ class _SplashScreenState extends State<SplashScreen>
             end: Alignment.bottomCenter,
           ),
         ),
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: ScaleTransition(
-            scale: _scaleAnimation,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // Glowing Icon
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white,
-                    boxShadow: [
-                      BoxShadow(
-                        color: context.colors.primary.withOpacity(0.3),
-                        blurRadius: 40,
-                        spreadRadius: 10,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ResponsiveCenter.form(
+              maxWidth: 420,
+              child: FadeTransition(
+                opacity: _fadeAnimation,
+                child: ScaleTransition(
+                  scale: _scaleAnimation,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // Glowing Icon
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 140, maxHeight: 140),
+                        child: Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: context.colors.cardBackground,
+                            boxShadow: [
+                              BoxShadow(
+                                color: context.colors.primary.withOpacity(0.3),
+                                blurRadius: 40,
+                                spreadRadius: 10,
+                              ),
+                            ],
+                          ),
+                          child: FaIcon(
+                            FontAwesomeIcons.qrcode,
+                            size: 64,
+                            color: context.colors.primary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 32),
+
+                      // Logo Text
+                      Text(
+                        'SmartQueue',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                              color: context.colors.primary,
+                              letterSpacing: 1.2,
+                            ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Tagline
+                      Text(
+                        'Skip the Queue, Save Your Time',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                              color: context.colors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                      ),
+
+                      const SizedBox(height: 48),
+                      // Loading Indicator
+                      CircularProgressIndicator(
+                        valueColor: AlwaysStoppedAnimation<Color>(context.colors.primary),
+                        strokeWidth: 3,
                       ),
                     ],
                   ),
-                  child: FaIcon(
-                    FontAwesomeIcons.qrcode,
-                    size: 64,
-                    color: context.colors.primary,
-                  ),
                 ),
-                SizedBox(height: 32),
-                
-                // Logo Text
-                Text(
-                  'SmartQueue',
-                  style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                        color: context.colors.primary,
-                        letterSpacing: 1.2,
-                      ),
-                ),
-                SizedBox(height: 16),
-                
-                // Tagline
-                Text(
-                  'Skip the Queue, Save Your Time',
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: context.colors.textSecondary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                ),
-                
-                SizedBox(height: 64),
-                // Loading Indicator
-                CircularProgressIndicator(
-                  valueColor: AlwaysStoppedAnimation<Color>(context.colors.primary),
-                  strokeWidth: 3,
-                ),
-              ],
+              ),
             ),
           ),
         ),

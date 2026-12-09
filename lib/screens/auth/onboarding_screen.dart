@@ -1,12 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
+import 'package:smart_queue/services/auth_service.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/widgets/glowing_button.dart';
 import 'package:smart_queue/screens/auth/login_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
-  const OnboardingScreen({super.key});
+  final bool isSignedInUser;
+  final VoidCallback? onCompleted;
+
+  const OnboardingScreen({
+    super.key,
+    this.isSignedInUser = false,
+    this.onCompleted,
+  });
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -15,6 +24,12 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _controller = PageController();
   int _currentPage = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   final List<OnboardingData> _pages = [
     OnboardingData(
@@ -58,7 +73,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [context.colors.background, Colors.white],
+                colors: [context.colors.background, context.colors.cardBackground],
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
               ),
@@ -66,8 +81,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
           
           SafeArea(
-            child: Column(
-              children: [
+            child: ResponsiveCenter(
+              maxWidth: 680,
+              applyHorizontalPadding: false,
+              child: Column(
+                children: [
                 // Skip Button
                 Align(
                   alignment: Alignment.topRight,
@@ -134,6 +152,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ),
               ],
             ),
+            ),
           ),
         ],
       ),
@@ -151,7 +170,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             height: 240,
             width: double.infinity,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.colors.cardBackground,
               borderRadius: BorderRadius.circular(40),
               boxShadow: [
                 BoxShadow(
@@ -206,7 +225,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  void _navigateToLogin() {
+  Future<void> _navigateToLogin() async {
+    final authService = AuthService();
+    if (widget.isSignedInUser) {
+      try {
+        await authService.completeOnboardingForUser();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save onboarding state: $e')),
+          );
+        }
+      }
+      widget.onCompleted?.call();
+      return;
+    }
+
+    await authService.markLocalOnboardingSeen();
+    if (!mounted) return;
+    if (widget.onCompleted != null) {
+      widget.onCompleted!();
+      return;
+    }
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
     );

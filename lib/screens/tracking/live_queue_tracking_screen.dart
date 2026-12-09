@@ -1,169 +1,362 @@
 import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:percent_indicator/percent_indicator.dart';
+import 'package:smart_queue/core/responsive/breakpoints.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
+import 'package:smart_queue/models/queue_token_model.dart';
+import 'package:smart_queue/repositories/queue_repository.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/widgets/glass_card.dart';
 
 class LiveQueueTrackingScreen extends StatefulWidget {
+  final String? placeId;
   final int? hospitalId;
+  final String? placeName;
   final String? tokenCode;
+  final int? tokenPosition;
   final bool isEmergency;
 
   const LiveQueueTrackingScreen({
     super.key,
+    this.placeId,
     this.hospitalId,
+    this.placeName,
     this.tokenCode,
+    this.tokenPosition,
     this.isEmergency = false,
   });
 
   @override
-  State<LiveQueueTrackingScreen> createState() => _LiveQueueTrackingScreenState();
+  State<LiveQueueTrackingScreen> createState() =>
+      _LiveQueueTrackingScreenState();
 }
 
-class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with TickerProviderStateMixin {
+class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
+    with TickerProviderStateMixin {
+  final QueueRepository _queueRepo = QueueRepository();
   late AnimationController _pulseController;
-  int _peopleAhead = 12;
-  double _progress = 0.65;
+
+  int _peopleAhead = 0;
+  double _progress = 0.25;
+  int _avgServiceMinutes = 5;
   late String _userToken;
-  String _alertMessage = "Counter moving faster than expected.";
-  IconData _alertIcon = FontAwesomeIcons.bolt;
-  Color _alertColor = Colors.green;
-  Timer? _refreshTimer;
+  String? _activePlaceId;
+  String? _activePlaceName;
+  int? _userPosition;
+  String? _nowServingDisplay;
+  bool _hasActiveToken = false;
+  bool _isDemoFallback = false;
+
+  StreamSubscription<List<QueueTokenModel>>? _tokensSub;
+  StreamSubscription? _queueSub;
 
   @override
   void initState() {
     super.initState();
-    _userToken = widget.tokenCode ?? (widget.isEmergency ? "EMERGENCY-E1" : "A-43");
-    
-    if (widget.isEmergency) {
-      _peopleAhead = 1;
-      _progress = 0.90;
-      _alertMessage = "EMERGENCY PRIORITY PASS ACTIVE: Proceed directly to counter.";
-      _alertIcon = FontAwesomeIcons.kitMedical;
-      _alertColor = Colors.red;
-    }
-
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
 
-    _refreshTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
-      if (_peopleAhead > 1) {
-        setState(() {
-          _peopleAhead--;
-          _progress += 0.05;
-          if (_progress > 1.0) _progress = 1.0;
+    _activePlaceId = widget.placeId ?? widget.hospitalId?.toString();
+    _activePlaceName = widget.placeName;
+    _userPosition = widget.tokenPosition;
+    _userToken = widget.tokenCode ??
+        (widget.isEmergency ? 'EMERGENCY-E1' : 'No Active Token');
+    _hasActiveToken = widget.tokenCode != null || _activePlaceId != null;
 
-          if (!widget.isEmergency) {
-            if (_peopleAhead == 3) {
-              _alertMessage = "You are 3 tokens away! Prepare your documents.";
-              _alertIcon = FontAwesomeIcons.fileLines;
-              _alertColor = context.colors.warning;
-            } else if (_peopleAhead == 1) {
-              _alertMessage = "You are next! Please proceed to the counter.";
-              _alertIcon = FontAwesomeIcons.bullhorn;
-              _alertColor = context.colors.error;
-            }
-          }
+    if (Firebase.apps.isEmpty) {
+      // Offline/widget-test fallback clearly labeled as demo data.
+      _isDemoFallback = true;
+      _hasActiveToken = true;
+      _userToken = widget.tokenCode ??
+          (widget.isEmergency ? 'EMERGENCY-E1' : 'A-43');
+      _peopleAhead = widget.isEmergency ? 1 : 6;
+      _progress = widget.isEmergency ? 0.9 : 0.65;
+      _nowServingDisplay = widget.isEmergency ? 'EMERGENCY-E0' : 'A-37';
+      return;
+    }
+
+    if (_activePlaceId != null) {
+      _subscribeToQueue(_activePlaceId!);
+    }
+
+    if (widget.tokenCode == null || _activePlaceId == null) {
+      _tokensSub = _queueRepo.watchMyTokens().listen((tokens) {
+        if (!mounted || tokens.isEmpty) return;
+        final waiting = tokens
+            .where((t) => t.status == 'waiting' || t.status == 'serving')
+            .toList();
+        if (waiting.isEmpty) return;
+        final latest = waiting.first;
+        final placeChanged = _activePlaceId != latest.placeId;
+        setState(() {
+          _hasActiveToken = true;
+          _userToken = latest.tokenNumber;
+          _userPosition = latest.positionNumber;
+          _activePlaceId = latest.placeId;
+          _activePlaceName = latest.placeName;
         });
-      }
+        if (placeChanged) {
+          _subscribeToQueue(latest.placeId);
+        }
+      });
+    }
+  }
+
+  void _subscribeToQueue(String placeId) {
+    _queueSub?.cancel();
+    _queueSub = _queueRepo.watchQueue(placeId).listen((queue) {
+      if (!mounted || queue == null) return;
+      final myPos = _userPosition ?? _parseNumericSuffix(_userToken);
+      final ahead = myPos != null
+          ? math.max(0, myPos - queue.nowServingNumber - 1)
+          : queue.waitingCount;
+      final ratio = (myPos != null && myPos > 0)
+          ? (queue.nowServingNumber / myPos).clamp(0.08, 1.0)
+          : 0.35;
+      setState(() {
+        _avgServiceMinutes = queue.avgServiceMinutes;
+        _activePlaceName ??= queue.placeName;
+        _nowServingDisplay = queue.nowServingToken;
+        _peopleAhead = widget.isEmergency ? 0 : ahead;
+        _progress = widget.isEmergency ? 0.95 : ratio;
+      });
     });
+  }
+
+  int? _parseNumericSuffix(String token) {
+    final m = RegExp(r'(\d+)$').firstMatch(token);
+    return m != null ? int.tryParse(m.group(1)!) : null;
+  }
+
+  String get _nowServingToken {
+    if (_nowServingDisplay != null) return _nowServingDisplay!;
+    if (widget.isEmergency || _userToken.startsWith('EMERGENCY')) {
+      return _peopleAhead <= 1 ? 'NEXT' : 'EMERGENCY-E0';
+    }
+    return 'Active';
+  }
+
+  (String, IconData, Color) get _liveAlert {
+    if (widget.isEmergency) {
+      return (
+        'EMERGENCY PRIORITY PASS ACTIVE: Proceed directly to priority counter.',
+        FontAwesomeIcons.kitMedical,
+        Colors.red,
+      );
+    }
+    if (_peopleAhead == 0 && _hasActiveToken) {
+      return (
+        'It is your turn now! Please proceed to the counter.',
+        FontAwesomeIcons.bullhorn,
+        context.colors.error,
+      );
+    }
+    if (_peopleAhead <= 3 && _hasActiveToken) {
+      return (
+        'You are $_peopleAhead tokens away! Keep your QR pass ready.',
+        FontAwesomeIcons.fileLines,
+        context.colors.warning,
+      );
+    }
+    return (
+      'Live counter updates active via Firestore snapshots.',
+      FontAwesomeIcons.bolt,
+      context.colors.success,
+    );
   }
 
   @override
   void dispose() {
+    _tokensSub?.cancel();
+    _queueSub?.cancel();
     _pulseController.dispose();
-    _refreshTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = context.isMobile;
+    final bottomClearance =
+        isMobile ? MediaQuery.of(context).padding.bottom + 104 : 32.0;
+
     return Scaffold(
       backgroundColor: context.colors.background,
       appBar: AppBar(
-        title: Text('Live Tracking', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(
+          _activePlaceName != null
+              ? 'Live • $_activePlaceName'
+              : (widget.hospitalId != null
+                  ? 'Live Tracking • #${widget.hospitalId}'
+                  : 'Live Tracking'),
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: context.colors.textPrimary,
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
           AnimatedBuilder(
             animation: _pulseController,
             builder: (context, child) {
-              return Transform.scale(
-                scale: 1.0 + (_pulseController.value * 0.2),
-                child: Container(
-                  margin: const EdgeInsets.only(right: 16),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: context.colors.error.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: context.colors.error.withOpacity(0.5)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(color: context.colors.error, shape: BoxShape.circle),
+              return Container(
+                margin: const EdgeInsets.only(right: 16),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: context.colors.success
+                      .withOpacity(0.1 + (0.1 * _pulseController.value)),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: context.colors.success),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: context.colors.success,
+                        shape: BoxShape.circle,
                       ),
-                      SizedBox(width: 8),
-                      Text('LIVE', style: TextStyle(color: context.colors.error, fontWeight: FontWeight.bold, fontSize: 12)),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _isDemoFallback ? 'Demo Data' : 'LIVE',
+                      style: TextStyle(
+                        color: context.colors.success,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                 ),
               );
             },
           )
         ],
       ),
-      body: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        child: Padding(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            children: [
-              _buildSmartAlert(),
-              SizedBox(height: 24),
-              _buildMainTrackingCard(),
-              SizedBox(height: 24),
-              _buildTimelineCard(),
-            ],
-          ),
+      body: DesktopScrollbar(
+        child: SingleChildScrollView(
+          physics: const BouncingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(20, 16, 20, bottomClearance),
+          child: !_hasActiveToken
+              ? ResponsiveCenter(
+                  maxWidth: 560,
+                  applyHorizontalPadding: false,
+                  child: GlassCard(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.confirmation_number_outlined,
+                          size: 52,
+                          color: context.colors.primary,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'No Active Queue Token',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: context.colors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Join a hospital, temple, restaurant, or civic service queue from the Services tab to track your live counter position here.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: context.colors.textSecondary,
+                            fontSize: 14,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : context.isDesktop
+                  ? ResponsiveCenter(
+                      maxWidth: 1120,
+                      applyHorizontalPadding: false,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 560),
+                              child: Column(
+                                children: [
+                                  _buildSmartAlertBanner(),
+                                  const SizedBox(height: 20),
+                                  _buildMainTrackingCard(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 24),
+                          Expanded(child: _buildTimelineCard()),
+                        ],
+                      ),
+                    )
+                  : ResponsiveCenter(
+                      maxWidth: 560,
+                      applyHorizontalPadding: false,
+                      child: Column(
+                        children: [
+                          _buildSmartAlertBanner(),
+                          const SizedBox(height: 24),
+                          _buildMainTrackingCard(),
+                          const SizedBox(height: 24),
+                          _buildTimelineCard(),
+                        ],
+                      ),
+                    ),
         ),
       ),
     );
   }
 
-  Widget _buildSmartAlert() {
-    return AnimatedSwitcher(
+  Widget _buildSmartAlertBanner() {
+    final (message, icon, color) = _liveAlert;
+    return AnimatedContainer(
       duration: const Duration(milliseconds: 500),
-      child: Container(
-        key: ValueKey<String>(_alertMessage),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: _alertColor.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _alertColor.withOpacity(0.3)),
-        ),
-        child: Row(
-          children: [
-            FaIcon(_alertIcon, color: _alertColor, size: 24),
-            SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                _alertMessage,
-                style: TextStyle(color: _alertColor, fontWeight: FontWeight.bold, fontSize: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withOpacity(0.5)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: context.colors.textPrimary,
+                fontWeight: FontWeight.w600,
+                fontSize: 14,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildMainTrackingCard() {
+    final estMinutes = _peopleAhead * _avgServiceMinutes;
     return GlassCard(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -171,86 +364,138 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with 
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Your Token', style: TextStyle(color: context.colors.textSecondary, fontSize: 14)),
-                  Text(_userToken, style: TextStyle(color: widget.isEmergency ? Colors.red : context.colors.primary, fontSize: widget.isEmergency ? 24 : 36, fontWeight: FontWeight.w900)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Your Token',
+                      style: TextStyle(
+                        color: context.colors.textSecondary,
+                        fontSize: 14,
+                      ),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _userToken,
+                        style: TextStyle(
+                          color: widget.isEmergency
+                              ? Colors.red
+                              : context.colors.primary,
+                          fontSize: widget.isEmergency ? 24 : 36,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 12),
               Container(
                 width: 1,
                 height: 50,
                 color: Colors.grey.withOpacity(0.2),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('Now Serving', style: TextStyle(color: context.colors.textSecondary, fontSize: 14)),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: Text(
-                      'A-${43 - _peopleAhead}',
-                      key: ValueKey<int>(_peopleAhead),
-                      style: TextStyle(color: context.colors.success, fontSize: 36, fontWeight: FontWeight.w900),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'Now Serving',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        color: context.colors.textSecondary,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
-                ],
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        child: Text(
+                          _nowServingToken,
+                          key: ValueKey<String>(_nowServingToken),
+                          style: TextStyle(
+                            color: context.colors.success,
+                            fontSize: widget.isEmergency ? 24 : 36,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-          SizedBox(height: 40),
+          const SizedBox(height: 36),
           CircularPercentIndicator(
             radius: 100.0,
             lineWidth: 16.0,
             animation: true,
             animateFromLastPercent: true,
-            percent: _progress,
+            percent: _progress.clamp(0.0, 1.0),
             center: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 400),
-                  transitionBuilder: (Widget child, Animation<double> animation) {
-                    return ScaleTransition(scale: animation, child: child);
-                  },
-                  child: Text(
-                    '$_peopleAhead',
-                    key: ValueKey<int>(_peopleAhead),
-                    style: TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: context.colors.textPrimary),
+                Text(
+                  '$_peopleAhead',
+                  style: TextStyle(
+                    fontSize: 48,
+                    fontWeight: FontWeight.w900,
+                    color: context.colors.textPrimary,
                   ),
                 ),
-                Text('People Ahead', style: TextStyle(color: context.colors.textSecondary, fontSize: 14)),
+                Text(
+                  'People Ahead',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: context.colors.textSecondary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ],
             ),
             circularStrokeCap: CircularStrokeCap.round,
-            backgroundColor: Colors.grey.withOpacity(0.1),
-            linearGradient: LinearGradient(
-              colors: [context.colors.primary, context.colors.secondary],
-            ),
+            progressColor:
+                widget.isEmergency ? Colors.red : context.colors.primary,
+            backgroundColor: Colors.grey.withOpacity(0.15),
           ),
-          SizedBox(height: 40),
+          const SizedBox(height: 36),
           Container(
             padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
             decoration: BoxDecoration(
               color: context.colors.background,
               borderRadius: BorderRadius.circular(20),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 4,
               children: [
                 Icon(Icons.timer_outlined, color: context.colors.textSecondary),
-                SizedBox(width: 8),
                 Text(
                   'Est. Wait Time: ',
-                  style: TextStyle(color: context.colors.textSecondary, fontSize: 16),
+                  style: TextStyle(
+                    color: context.colors.textSecondary,
+                    fontSize: 16,
+                  ),
                 ),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 300),
                   child: Text(
-                    '${_peopleAhead * 3} mins',
-                    key: ValueKey<int>(_peopleAhead),
-                    style: TextStyle(color: context.colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16),
+                    '$estMinutes mins',
+                    key: ValueKey<int>(estMinutes),
+                    style: TextStyle(
+                      color: context.colors.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ],
@@ -262,24 +507,69 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with 
   }
 
   Widget _buildTimelineCard() {
+    final isClose = _peopleAhead <= 3;
+    final isNext = _peopleAhead <= 1;
     return GlassCard(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Queue Movement', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.colors.textPrimary)),
-          SizedBox(height: 24),
-          _buildTimelineStep('Token Generated', '10:00 AM', isCompleted: true, isFirst: true),
-          _buildTimelineStep('Verification Pending', '10:15 AM', isCompleted: true),
-          _buildTimelineStep('In Queue (Moving Fast)', 'Live Status', isCompleted: true, isCurrent: true, isPulse: true),
-          _buildTimelineStep('Approaching Counter', 'Estimated in ${(_peopleAhead - 3) > 0 ? (_peopleAhead - 3) * 3 : 2} mins', isCompleted: false),
-          _buildTimelineStep('Your Turn', 'Be ready!', isCompleted: false, isLast: true),
+          Text(
+            'Queue Movement',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: context.colors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 24),
+          _buildTimelineStep(
+            'Token Issued',
+            'Token $_userToken confirmed',
+            isCompleted: true,
+            isFirst: true,
+          ),
+          _buildTimelineStep(
+            'Counter Syncing',
+            'Now serving $_nowServingToken',
+            isCompleted: true,
+          ),
+          _buildTimelineStep(
+            'In Queue',
+            '$_peopleAhead ahead of you',
+            isCompleted: true,
+            isCurrent: !isClose,
+            isPulse: !isClose,
+          ),
+          _buildTimelineStep(
+            'Approaching Counter',
+            isClose ? 'Prepare your documents' : 'Est. ~${_peopleAhead * _avgServiceMinutes} mins',
+            isCompleted: isClose,
+            isCurrent: isClose && !isNext,
+            isPulse: isClose && !isNext,
+          ),
+          _buildTimelineStep(
+            'Your Turn',
+            isNext ? 'Proceed to counter!' : 'Waiting for counter',
+            isCompleted: isNext,
+            isCurrent: isNext,
+            isPulse: isNext,
+            isLast: true,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildTimelineStep(String title, String subtitle, {bool isCompleted = false, bool isFirst = false, bool isLast = false, bool isCurrent = false, bool isPulse = false}) {
+  Widget _buildTimelineStep(
+    String title,
+    String subtitle, {
+    bool isCompleted = false,
+    bool isFirst = false,
+    bool isLast = false,
+    bool isCurrent = false,
+    bool isPulse = false,
+  }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -289,7 +579,9 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with 
               Container(
                 width: 2,
                 height: 20,
-                color: isCompleted ? context.colors.primary : Colors.grey.withOpacity(0.3),
+                color: isCompleted
+                    ? context.colors.primary
+                    : Colors.grey.withOpacity(0.3),
               ),
             AnimatedBuilder(
               animation: _pulseController,
@@ -298,29 +590,44 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with 
                   width: 24,
                   height: 24,
                   decoration: BoxDecoration(
-                    color: isCompleted ? context.colors.primary : Colors.white,
+                    color: isCompleted
+                        ? context.colors.primary
+                        : context.colors.cardBackground,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: isCompleted ? context.colors.primary : Colors.grey.withOpacity(0.5),
+                      color: isCompleted
+                          ? context.colors.primary
+                          : Colors.grey.withOpacity(0.5),
                       width: 3,
                     ),
                     boxShadow: isPulse
-                        ? [BoxShadow(color: context.colors.primary.withOpacity(0.6 * _pulseController.value), blurRadius: 15, spreadRadius: 5 * _pulseController.value)]
-                        : (isCurrent ? [BoxShadow(color: context.colors.primary.withOpacity(0.3), blurRadius: 8)] : null),
+                        ? [
+                            BoxShadow(
+                              color: context.colors.primary
+                                  .withOpacity(0.6 * _pulseController.value),
+                              blurRadius: 15,
+                              spreadRadius: 5 * _pulseController.value,
+                            )
+                          ]
+                        : null,
                   ),
-                  child: isCompleted && !isCurrent ? Icon(Icons.check, size: 14, color: Colors.white) : null,
+                  child: isCompleted && !isCurrent
+                      ? const Icon(Icons.check, size: 14, color: Colors.white)
+                      : null,
                 );
-              }
+              },
             ),
             if (!isLast)
               Container(
                 width: 2,
                 height: 30,
-                color: isCompleted && !isCurrent ? context.colors.primary : Colors.grey.withOpacity(0.3),
+                color: isCompleted && !isCurrent
+                    ? context.colors.primary
+                    : Colors.grey.withOpacity(0.3),
               ),
           ],
         ),
-        SizedBox(width: 16),
+        const SizedBox(width: 16),
         Expanded(
           child: Padding(
             padding: EdgeInsets.only(top: isFirst ? 0 : 20.0),
@@ -332,11 +639,21 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with 
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 16,
-                    color: isCurrent ? context.colors.primary : context.colors.textPrimary,
+                    color: isCurrent
+                        ? context.colors.primary
+                        : context.colors.textPrimary,
                   ),
                 ),
-                SizedBox(height: 4),
-                Text(subtitle, style: TextStyle(color: isCurrent ? context.colors.primary.withOpacity(0.8) : context.colors.textSecondary, fontSize: 13)),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    color: isCurrent
+                        ? context.colors.primary.withOpacity(0.8)
+                        : context.colors.textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
               ],
             ),
           ),
@@ -345,4 +662,3 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen> with 
     );
   }
 }
-

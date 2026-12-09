@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:geolocator/geolocator.dart';
@@ -6,14 +8,20 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 
+import 'package:smart_queue/core/responsive/breakpoints.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
+import 'package:smart_queue/repositories/queue_repository.dart';
+import 'package:smart_queue/services/auth_service.dart';
 import 'package:smart_queue/services/osm_places_service.dart';
 import 'package:smart_queue/models/nearby_place.dart';
 import 'package:smart_queue/screens/services/nearby_hospitals_screen.dart';
 import 'package:smart_queue/screens/services/temple_booking_dashboard_screen.dart';
 import 'package:smart_queue/screens/services/smart_dining_queue_screen.dart';
 import 'package:smart_queue/screens/search/search_results_screen.dart';
+import 'package:smart_queue/screens/tracking/live_queue_tracking_screen.dart';
 import 'package:smart_queue/services/api_service.dart';
 import 'package:smart_queue/services/appointment_service.dart';
+import 'package:smart_queue/theme/app_colors.dart';
 
 class DashboardView extends StatefulWidget {
   const DashboardView({super.key});
@@ -29,8 +37,10 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
   Position? _currentPosition;
   List<NearbyPlace> _nearbyHospitals = [];
   bool _isLoadingHospitals = true;
+  String? _hospitalError;
   
   Map<String, dynamic>? _aiRecommendation;
+  Map<String, dynamic>? _dashboardStats;
   dynamic _nextAppointment;
   
   // Search state
@@ -51,6 +61,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
     super.initState();
     
     _searchFocusNode.addListener(() {
+      if (!mounted) return;
       setState(() {
         _isSearchFocused = _searchFocusNode.hasFocus;
       });
@@ -60,35 +71,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
   }
 
   Future<void> _determinePosition() async {
-    Position targetPos = Position(
-      latitude: 13.0827,
-      longitude: 80.2707,
-      timestamp: DateTime.now(),
-      accuracy: 10,
-      altitude: 0,
-      heading: 0,
-      speed: 0,
-      speedAccuracy: 0,
-      altitudeAccuracy: 0,
-      headingAccuracy: 0,
-    );
-
-    try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (serviceEnabled) {
-        LocationPermission permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-        if (permission == LocationPermission.whileInUse ||
-            permission == LocationPermission.always) {
-          targetPos = await Geolocator.getCurrentPosition(
-            desiredAccuracy: LocationAccuracy.high,
-          ).timeout(const Duration(seconds: 3));
-        }
-      }
-    } catch (_) {}
-
+    final targetPos = await _placesService.getCurrentOrFallbackPosition();
     if (mounted) {
       setState(() => _currentPosition = targetPos);
       _fetchNearbyHospitals(targetPos);
@@ -96,24 +79,29 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
   }
 
   Future<void> _fetchNearbyHospitals(Position pos) async {
-    setState(() => _isLoadingHospitals = true);
+    setState(() {
+      _isLoadingHospitals = true;
+      _hospitalError = null;
+    });
+    QueueRepository().seedSampleQueuesIfNeeded();
     try {
       final results = await _placesService.getNearbyPlaces(
         position: pos,
         categoryType: 'Hospitals',
-        radiusInMeters: 50000,
+        radiusInMeters: 12000,
       );
-      
-      final rec = await ApiService.getRecommendation(pos.latitude, pos.longitude);
-      final apps = await _appointmentService.getAppointments('Guest');
-      
+
+      final rec = await ApiService.getRecommendation();
+      final apps = await _appointmentService.getAppointments();
+      final stats = await ApiService.getDashboardStats();
+
       if (mounted) {
         setState(() {
           _nearbyHospitals = results.toList();
           _aiRecommendation = rec;
+          _dashboardStats = stats;
           if (apps.isNotEmpty) {
-             // sort by id desc, or we assume backend sorts by date
-            _nextAppointment = apps.last;
+            _nextAppointment = apps.first;
           }
           _isLoadingHospitals = false;
         });
@@ -121,7 +109,10 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoadingHospitals = false);
+        setState(() {
+          _isLoadingHospitals = false;
+          _hospitalError = 'Unable to load nearby places: $e';
+        });
       }
     }
   }
@@ -142,6 +133,22 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
     });
   }
 
+  String _getUserDisplayName() => AuthService().currentUserDisplayName;
+
+  String? _getUserPhotoUrl() {
+    if (Firebase.apps.isNotEmpty) {
+      return FirebaseAuth.instance.currentUser?.photoURL;
+    }
+    return null;
+  }
+
+  void _showComingSoon(String serviceName) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$serviceName — Coming soon!')),
+    );
+  }
+
   String _getGreeting() {
     final hour = DateTime.now().hour;
     if (hour < 12) return 'Good Morning';
@@ -159,20 +166,45 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = context.isDesktop;
+    final bottomPadding = context.isMobile ? 120.0 : 32.0;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
-      body: Stack(
-        children: [
-          SafeArea(
-            bottom: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 120), // Padding for floating nav bar
+      backgroundColor: context.colors.background,
+      body: SafeArea(
+        bottom: false,
+        child: DesktopScrollbar(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            child: ResponsiveCenter(
+              maxWidth: 1200,
+              applyHorizontalPadding: false,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildDashboardHeader(),
-                  const SizedBox(height: 16),
-                  _buildSmartSearchBar(),
+                  if (isDesktop)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: _buildDashboardHeader(horizontalPadding: 0, topPadding: 0),
+                          ),
+                          const SizedBox(width: 24),
+                          Expanded(
+                            flex: 6,
+                            child: _buildSmartSearchBar(horizontalPadding: 0),
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    _buildDashboardHeader(),
+                    const SizedBox(height: 16),
+                    _buildSmartSearchBar(),
+                  ],
                   const SizedBox(height: 24),
                   _buildDynamicHospitalBanner(),
                   const SizedBox(height: 24),
@@ -192,14 +224,17 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildDashboardHeader() {
+  Widget _buildDashboardHeader({
+    double horizontalPadding = 24,
+    double topPadding = 16,
+  }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+      padding: EdgeInsets.fromLTRB(horizontalPadding, topPadding, horizontalPadding, 0),
       child: Row(
         children: [
           Container(
@@ -213,12 +248,31 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                 ),
               ],
             ),
-            child: const CircleAvatar(
-              radius: 24,
-              backgroundColor: Color(0xFFE2E8F0),
-              backgroundImage: NetworkImage(
-                'https://api.dicebear.com/7.x/avataaars/png?seed=Shashank&backgroundColor=b6e3f4',
-              ),
+            child: Builder(
+              builder: (context) {
+                final photoUrl = _getUserPhotoUrl();
+                final name = _getUserDisplayName();
+                final initial =
+                    name.isNotEmpty ? name[0].toUpperCase() : 'Q';
+                return CircleAvatar(
+                  radius: 24,
+                  backgroundColor: context.colors.primary,
+                  backgroundImage:
+                      (photoUrl != null && photoUrl.trim().isNotEmpty)
+                          ? NetworkImage(photoUrl)
+                          : null,
+                  child: (photoUrl == null || photoUrl.trim().isEmpty)
+                      ? Text(
+                          initial,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
+                        )
+                      : null,
+                );
+              },
             ),
           ),
           const SizedBox(width: 16),
@@ -227,59 +281,67 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Hi, Shashank 👋',
+                  'Hi, ${_getUserDisplayName()} 👋',
                   style: GoogleFonts.poppins(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
-                    color: const Color(0xFF0F172A),
+                    color: context.colors.textPrimary,
                   ),
                 ),
                 Text(
                   _getGreeting(),
                   style: GoogleFonts.inter(
                     fontSize: 14,
-                    color: const Color(0xFF64748B),
+                    color: context.colors.textSecondary,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 15,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-            ),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                const Icon(
-                  Icons.notifications_outlined,
-                  color: Color(0xFF0F172A),
-                  size: 26,
-                ),
-                Positioned(
-                  top: -2,
-                  right: -2,
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
+              onTap: _showNotificationsSheet,
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: context.colors.cardBackground,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.05),
+                      blurRadius: 15,
+                      offset: const Offset(0, 5),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(
+                      Icons.notifications_outlined,
+                      color: context.colors.textPrimary,
+                      size: 26,
+                    ),
+                    if (_nextAppointment != null || _aiRecommendation != null)
+                      Positioned(
+                        top: -2,
+                        right: -2,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -287,10 +349,12 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
     );
   }
 
-  Widget _buildSmartSearchBar() {
+  Widget _buildSmartSearchBar({double horizontalPadding = 24}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: GestureDetector(
+      padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
         onTap: () {
           Navigator.push(
             context,
@@ -304,7 +368,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
         child: Container(
           height: 56,
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.colors.cardBackground,
             borderRadius: BorderRadius.circular(28),
             boxShadow: [
               BoxShadow(
@@ -316,11 +380,11 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
           ),
           child: Row(
             children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 16, right: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 16, right: 12),
                 child: Icon(
                   Icons.search_rounded,
-                  color: Color(0xFF64748B),
+                  color: context.colors.textSecondary,
                   size: 24,
                 ),
               ),
@@ -328,7 +392,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                 child: Text(
                   'Search hospitals, temples, restaurants...',
                   style: GoogleFonts.inter(
-                    color: const Color(0xFF94A3B8),
+                    color: context.colors.textSecondary,
                     fontSize: 14,
                   ),
                 ),
@@ -352,6 +416,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -361,7 +426,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
         height: 200,
         margin: const EdgeInsets.symmetric(horizontal: 24),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.colors.cardBackground,
           borderRadius: BorderRadius.circular(24),
         ),
         child: const Center(child: CircularProgressIndicator()),
@@ -376,9 +441,11 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
 
     return Column(
       children: [
-        SizedBox(
-          height: 240,
-          child: PageView.builder(
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 280),
+          child: SizedBox(
+            height: context.isDesktop ? 280 : 240,
+            child: PageView.builder(
             controller: _bannerController,
             onPageChanged: (index) {
               setState(() {
@@ -408,6 +475,16 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                       CachedNetworkImage(
                         imageUrl: hospital.imageUrl ?? 'https://images.unsplash.com/photo-1587351021759-3e566b6af7cc?q=80&w=800&auto=format&fit=crop',
                         fit: BoxFit.cover,
+                        errorWidget: (context, url, error) => Container(
+                          color: context.colors.iceBlue,
+                          child: Center(
+                            child: Icon(
+                              Icons.broken_image_rounded,
+                              size: 48,
+                              color: context.colors.textSecondary,
+                            ),
+                          ),
+                        ),
                       ),
                       Container(
                         decoration: BoxDecoration(
@@ -499,7 +576,18 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                                 SizedBox(
                                   width: double.infinity,
                                   child: ElevatedButton(
-                                    onPressed: () {},
+                                      onPressed: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => LiveQueueTrackingScreen(
+                                              placeId: hospital.placeId,
+                                              placeName: hospital.name,
+                                              hospitalId: int.tryParse(hospital.placeId),
+                                            ),
+                                          ),
+                                        );
+                                      },
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: const Color(0xFF2563EB),
                                       foregroundColor: Colors.white,
@@ -530,6 +618,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
             },
           ),
         ),
+        ),
         const SizedBox(height: 16),
         AnimatedSmoothIndicator(
           activeIndex: _currentBannerPage,
@@ -556,7 +645,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
     final services = [
       _ServiceItem(
         title: 'Hospitals',
-        subtitle: '${hospitalCount > 0 ? hospitalCount : "100"}+ Nearby',
+        subtitle: hospitalCount > 0 ? '$hospitalCount Nearby' : 'Nearby Search',
         imageUrl: nearestHospitalImage,
         onTap: () {
           Navigator.push(
@@ -569,7 +658,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
       ),
       _ServiceItem(
         title: 'Temples',
-        subtitle: '15+ Nearby',
+        subtitle: 'Book Darshan',
         imageUrl: 'https://images.unsplash.com/photo-1601056581177-3eec57813ba6?q=80&w=500&auto=format&fit=crop',
         onTap: () {
           Navigator.push(
@@ -582,7 +671,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
       ),
       _ServiceItem(
         title: 'Restaurants',
-        subtitle: '52+ Nearby',
+        subtitle: 'Smart Dining',
         imageUrl: 'https://images.unsplash.com/photo-1552566626-52f8b828add9?q=80&w=500&auto=format&fit=crop',
         onTap: () {
           Navigator.push(
@@ -595,21 +684,21 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
       ),
       _ServiceItem(
         title: 'Govt Offices',
-        subtitle: '24+ Nearby',
+        subtitle: 'Civic Queues',
         imageUrl: 'https://images.unsplash.com/photo-1541872703-74c5e44368f9?q=80&w=500&auto=format&fit=crop',
-        onTap: () {},
+        onTap: () => _showComingSoon('Govt Offices'),
       ),
       _ServiceItem(
         title: 'Bus Pass',
         subtitle: 'Online Services',
         imageUrl: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=500&auto=format&fit=crop',
-        onTap: () {},
+        onTap: () => _showComingSoon('Bus Pass'),
       ),
       _ServiceItem(
         title: 'College',
         subtitle: 'Coming Soon',
         imageUrl: 'https://images.unsplash.com/photo-1562774053-701939374585?q=80&w=500&auto=format&fit=crop',
-        onTap: () {},
+        onTap: () => _showComingSoon('College'),
       ),
     ];
 
@@ -626,12 +715,16 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                 size: 22,
               ),
               const SizedBox(width: 8),
-              Text(
-                'Quick Services',
-                style: GoogleFonts.poppins(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0F172A),
+              Expanded(
+                child: Text(
+                  'Quick Services',
+                  style: GoogleFonts.poppins(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: context.colors.textPrimary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
@@ -640,21 +733,18 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, constraints) {
-            int crossAxisCount = constraints.maxWidth > 900 ? 3 : 2;
-            double mainAxisExtent = constraints.maxWidth > 900 ? 250 : 235;
+            final maxExtent = context.isMobile
+                ? (constraints.maxWidth / 2) - 8
+                : (context.isTablet ? 260.0 : 280.0);
 
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
+              child: ResponsiveGrid.builder(
+                maxCrossAxisExtent: maxExtent.clamp(160.0, 300.0),
+                crossAxisSpacing: 14,
+                mainAxisSpacing: 14,
+                mainAxisExtent: context.isDesktop ? 245 : 235,
                 itemCount: services.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: crossAxisCount,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  mainAxisExtent: mainAxisExtent,
-                ),
                 itemBuilder: (context, index) {
                   final item = services[index];
                   return _QuickServiceCard(
@@ -673,39 +763,40 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
   }
 
   Widget _buildLiveAnalytics() {
-    int totalHospitals = _nearbyHospitals.length;
-    double avgWait = _nearbyHospitals.isNotEmpty ? _nearbyHospitals.fold(0.0, (sum, h) => sum + h.rating) / totalHospitals * 5 : 0;
-    // mock some dynamic values
+    final totalHospitals = _nearbyHospitals.length;
+    final joinedCount = _dashboardStats?['queues_joined']?.toString() ?? '0';
+    final timeSaved = _dashboardStats?['time_saved']?.toString() ?? '0m';
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Row(
         children: [
           Expanded(
             child: _buildStatCard(
-              title: 'Live Hospitals',
+              title: 'Nearby Venues',
               value: '$totalHospitals',
               badgeColor: const Color(0xFF22C55E),
-              badgeText: 'LIVE',
-              trendText: '+${totalHospitals > 3 ? 3 : 0}',
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _buildStatCard(
-              title: 'Avg. Wait',
-              value: '${avgWait.toInt() + 10}m',
-              badgeColor: const Color(0xFF22C55E),
-              badgeText: '-2m',
+              badgeText: 'OSM',
               trendText: '',
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: _buildStatCard(
-              title: 'Tokens',
-              value: '${totalHospitals * 12 + 4}',
-              badgeColor: const Color(0xFF22C55E),
-              badgeText: '+5%',
+              title: 'Time Saved',
+              value: timeSaved,
+              badgeColor: const Color(0xFF2563EB),
+              badgeText: 'YOURS',
+              trendText: '',
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _buildStatCard(
+              title: 'Queues Joined',
+              value: joinedCount,
+              badgeColor: const Color(0xFF8B5CF6),
+              badgeText: 'SYNC',
               trendText: '',
             ),
           ),
@@ -724,7 +815,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.colors.cardBackground,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
@@ -746,7 +837,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                   style: GoogleFonts.inter(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: const Color(0xFF64748B),
+                    color: context.colors.textSecondary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -769,7 +860,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
             style: GoogleFonts.poppins(
               fontSize: 22,
               fontWeight: FontWeight.bold,
-              color: const Color(0xFF0F172A),
+              color: context.colors.textPrimary,
               height: 1.0,
             ),
           ),
@@ -858,12 +949,11 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
-                    image: const DecorationImage(
-                      image: NetworkImage(
-                        'https://api.dicebear.com/7.x/avataaars/png?seed=Doctor2&backgroundColor=e0f2fe',
-                      ),
-                      fit: BoxFit.cover,
-                    ),
+                  ),
+                  child: const Icon(
+                    Icons.local_hospital_rounded,
+                    color: Color(0xFF047857),
+                    size: 28,
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -960,14 +1050,19 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            'Popular Hospitals Near You',
-            style: GoogleFonts.poppins(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: const Color(0xFF0F172A),
+          Expanded(
+            child: Text(
+              'Popular Hospitals Near You',
+              style: GoogleFonts.poppins(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: context.colors.textPrimary,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
+          const SizedBox(width: 8),
           Text(
             'See all',
             style: GoogleFonts.inter(
@@ -991,10 +1086,75 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
 
     final popularHospitals = _nearbyHospitals.where((h) => h.distanceInKm <= 50.0).toList();
 
+    if (_hospitalError != null && popularHospitals.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: context.colors.cardBackground,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: context.colors.error.withValues(alpha: 0.3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.cloud_off_rounded, color: context.colors.error),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Could not load nearby hospitals',
+                      style: GoogleFonts.poppins(
+                        fontWeight: FontWeight.bold,
+                        color: context.colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _hospitalError!,
+                style: GoogleFonts.inter(
+                  fontSize: 12.5,
+                  color: context.colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                onPressed: _determinePosition,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (popularHospitals.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(horizontal: 24),
         child: Text('No hospitals found nearby.'),
+      );
+    }
+
+    if (!context.isMobile) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: ResponsiveGrid.builder(
+          maxCrossAxisExtent: 340,
+          mainAxisExtent: 258,
+          crossAxisSpacing: 16,
+          mainAxisSpacing: 16,
+          itemCount: popularHospitals.length,
+          itemBuilder: (context, index) {
+            final hospital = popularHospitals[index];
+            return _buildPopularHospitalCard(hospital, width: null);
+          },
+        ),
       );
     }
 
@@ -1006,127 +1166,239 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
         itemCount: popularHospitals.length,
         itemBuilder: (context, index) {
           final hospital = popularHospitals[index];
-          return Container(
-            width: 220,
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 15,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  child: Stack(
-                    children: [
-                      CachedNetworkImage(
-                        imageUrl: hospital.imageUrl ?? 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=300&auto=format&fit=crop',
-                        height: 120,
-                        width: double.infinity,
-                        fit: BoxFit.cover,
-                      ),
-                      Positioned(
-                        top: 12,
-                        right: 12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.star_rounded, color: Colors.orange, size: 14),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${hospital.rating}',
-                                style: GoogleFonts.inter(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        hospital.name,
-                        style: GoogleFonts.poppins(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: const Color(0xFF0F172A),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        hospital.address,
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          color: const Color(0xFF64748B),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.directions_walk_rounded, size: 14, color: Color(0xFF22C55E)),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${hospital.distanceInKm.toStringAsFixed(1)} km',
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF22C55E),
-                                ),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            '~${hospital.avgWaitMinutes} min wait',
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFFF59E0B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
+          return _buildPopularHospitalCard(hospital, width: 220);
         },
       ),
     );
   }
 
+  Widget _buildPopularHospitalCard(NearbyPlace hospital, {double? width}) {
+    return ResponsiveHoverCard(
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        width: width,
+        margin: width != null ? const EdgeInsets.symmetric(horizontal: 8) : EdgeInsets.zero,
+        decoration: BoxDecoration(
+          color: context.colors.cardBackground,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 15,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              child: Stack(
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 125),
+                    child: CachedNetworkImage(
+                      imageUrl: hospital.imageUrl ?? 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=300&auto=format&fit=crop',
+                      height: 120,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorWidget: (context, url, error) => Container(
+                        height: 120,
+                        width: double.infinity,
+                        color: context.colors.iceBlue,
+                        child: Center(
+                          child: Icon(
+                            Icons.broken_image_rounded,
+                            size: 36,
+                            color: context.colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: context.colors.cardBackground,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.star_rounded, color: Colors.orange, size: 14),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${hospital.rating}',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: context.colors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    hospital.name,
+                    style: GoogleFonts.poppins(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: context.colors.textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    hospital.address,
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: context.colors.textSecondary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.directions_walk_rounded, size: 14, color: Color(0xFF22C55E)),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${hospital.distanceInKm.toStringAsFixed(1)} km',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF22C55E),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '~${hospital.avgWaitMinutes} min wait',
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFF59E0B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showNotificationsSheet() {
+    showAdaptiveSheet(
+      context: context,
+      builder: (sheetCtx) {
+        final items = <Map<String, String>>[];
+        if (_nextAppointment != null) {
+          final appt = _nextAppointment as Map<String, dynamic>;
+          items.add({
+            'title': 'Upcoming Appointment',
+            'subtitle':
+                '${appt['hospital_name'] ?? appt['placeName'] ?? 'Hospital'} • ${appt['appointment_time'] ?? ''}',
+          });
+        }
+        if (_aiRecommendation != null) {
+          items.add({
+            'title': 'Queue Recommendation',
+            'subtitle':
+                '${_aiRecommendation!['name'] ?? 'Nearby Service'}: ${_aiRecommendation!['reason'] ?? ''}',
+          });
+        }
+
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Notifications',
+                    style: GoogleFonts.poppins(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: context.colors.textPrimary,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(sheetCtx),
+                  ),
+                ],
+              ),
+              const Divider(),
+              if (items.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: Text(
+                      'No queue notifications right now.',
+                      style: GoogleFonts.inter(
+                        color: context.colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                ...items.map(
+                  (item) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      backgroundColor:
+                          context.colors.primary.withValues(alpha: 0.12),
+                      child: Icon(
+                        Icons.notifications_active_outlined,
+                        color: context.colors.primary,
+                      ),
+                    ),
+                    title: Text(
+                      item['title']!,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(item['subtitle']!),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildDynamicAiRecommendation() {
-    final title = _aiRecommendation?['hospital_name'] ?? (_nearbyHospitals.isNotEmpty ? _nearbyHospitals.first.name : 'Nearest Hospital');
-    final message = _aiRecommendation?['message'] ?? 'Best time to visit $title today: 2:00 PM - 4:00 PM. Crowd level is LOW.';
+    final title = _aiRecommendation?['name']?.toString() ??
+        (_nearbyHospitals.isNotEmpty
+            ? _nearbyHospitals.first.name
+            : 'Nearest Service');
+    final message = _aiRecommendation?['reason']?.toString() ??
+        (_nearbyHospitals.isNotEmpty
+            ? '$title is currently the closest option (${_nearbyHospitals.first.distanceInKm.toStringAsFixed(1)} km away).'
+            : 'Open Services to view live Firestore wait times near you.');
     
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -1232,7 +1504,7 @@ class ServiceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget card = Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.colors.cardBackground,
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
@@ -1472,10 +1744,10 @@ class _QuickServiceCardState extends State<_QuickServiceCard> {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.colors.cardBackground,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: const Color(0xFFF1F5F9),
+                color: Theme.of(context).dividerColor,
                 width: 1.0,
               ),
               boxShadow: [
@@ -1602,7 +1874,7 @@ class _QuickServiceCardState extends State<_QuickServiceCard> {
                         style: GoogleFonts.poppins(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0F172A),
+                          color: context.colors.textPrimary,
                           height: 1.2,
                         ),
                       ),
@@ -1618,14 +1890,14 @@ class _QuickServiceCardState extends State<_QuickServiceCard> {
                               style: GoogleFonts.poppins(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w500,
-                                color: const Color(0xFF64748B),
+                                color: context.colors.textSecondary,
                               ),
                             ),
                           ),
-                          const Icon(
+                          Icon(
                             Icons.arrow_forward_ios_rounded,
                             size: 11,
-                            color: Color(0xFF94A3B8),
+                            color: context.colors.textSecondary,
                           ),
                         ],
                       ),

@@ -1,8 +1,16 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-import '../config/api_config.dart';
+import '../repositories/appointment_repository.dart';
+import '../repositories/queue_repository.dart';
 
 class AppointmentService {
+  final AppointmentRepository _appointmentRepo;
+  final QueueRepository _queueRepo;
+
+  AppointmentService({
+    AppointmentRepository? appointmentRepository,
+    QueueRepository? queueRepository,
+  })  : _appointmentRepo = appointmentRepository ?? AppointmentRepository(),
+        _queueRepo = queueRepository ?? QueueRepository();
+
   Future<String> bookAppointment({
     required String placeId,
     required String placeName,
@@ -11,80 +19,80 @@ class AppointmentService {
     required String appointmentTime,
     required String patientName,
     required String phone,
+    String category = 'Hospital',
     int? doctorId,
   }) async {
-    final int hospitalId = int.tryParse(placeId) ?? 1;
-    final int selectedDoctorId = doctorId ?? 1; // Default to 1 if not provided
-    
-    final url = Uri.parse('${ApiConfig.baseUrl}/appointments');
-    
-    try {
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'user_name': patientName,
-          'hospital_id': hospitalId,
-          'doctor_id': selectedDoctorId,
-          'appointment_date': appointmentDate.toIso8601String().split('T').first,
-          'appointment_time': appointmentTime,
-        }),
-      );
-      
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = json.decode(response.body);
-        return data['id'].toString();
-      } else {
-        throw Exception('Failed to book appointment: ${response.statusCode}');
-      }
-    } catch (e) {
-      throw Exception('Network error: $e');
-    }
+    final appointment = await _appointmentRepo.createAppointment(
+      placeId: placeId,
+      placeName: placeName,
+      placeAddress: placeAddress,
+      category: category,
+      patientName: patientName,
+      phone: phone,
+      appointmentDate: appointmentDate,
+      appointmentTime: appointmentTime,
+    );
+    return appointment.appointmentId;
   }
 
-  Future<Map<String, dynamic>> bookQueueToken(String placeId) async {
-    final int hospitalId = int.tryParse(placeId) ?? 1;
-    final url = Uri.parse('${ApiConfig.baseUrl}/queue/$hospitalId/book');
-    
-    try {
-      final response = await http.post(url);
-      if (response.statusCode == 200) {
-        return json.decode(response.body);
-      } else {
-        throw Exception('Failed to book queue token: ${response.statusCode}');
-      }
-    } catch (e) {
-      throw Exception('Network error: $e');
-    }
+  Future<Map<String, dynamic>> bookQueueToken(
+    String placeId, {
+    String? placeName,
+    String category = 'Hospital',
+    String queueType = 'General Consultation',
+    String? patientName,
+    bool isEmergency = false,
+  }) async {
+    final token = await _queueRepo.joinQueue(
+      placeId,
+      placeName: placeName,
+      category: category,
+      queueType: queueType,
+      patientName: patientName,
+      isEmergency: isEmergency,
+    );
+    return {
+      'token_id': token.tokenId,
+      'token_number': token.positionNumber,
+      'token_code': token.tokenNumber,
+      'waiting': token.positionNumber,
+      'estimated_wait': token.estimatedWaitMinutes,
+    };
   }
 
-  Stream<Map<String, dynamic>> streamQueueStatus(String placeId) async* {
-    final int hospitalId = int.tryParse(placeId) ?? 1;
-    final url = Uri.parse('${ApiConfig.baseUrl}/queue/$hospitalId');
-    
-    while (true) {
-      try {
-        final response = await http.get(url);
-        if (response.statusCode == 200) {
-          yield json.decode(response.body);
-        }
-      } catch (e) {
-        // yield empty or error state if needed
+  Stream<Map<String, dynamic>> streamQueueStatus(String placeId) {
+    return _queueRepo.watchQueue(placeId).map((queue) {
+      if (queue == null) {
+        return <String, dynamic>{
+          'current_token': 0,
+          'waiting_count': 0,
+          'estimated_wait': 10,
+          'now_serving_token': 'A-0',
+        };
       }
-      await Future.delayed(const Duration(seconds: 5)); // Polling fallback for stream
-    }
+      return <String, dynamic>{
+        'current_token': queue.nowServingNumber,
+        'last_issued': queue.lastIssuedNumber,
+        'waiting_count': queue.waitingCount,
+        'estimated_wait': queue.estimatedWaitingMinutes,
+        'now_serving_token': queue.nowServingToken,
+      };
+    });
   }
 
-  Future<List<dynamic>> getAppointments(String userName) async {
-    final url = Uri.parse('${ApiConfig.baseUrl}/appointments?user_name=$userName');
-    try {
-      final response = await http.get(url);
-      if (response.statusCode == 200) {
-        return json.decode(response.body);
-      }
-      return [];
-    } catch (e) {
-      return [];
-    }
+  Future<List<Map<String, dynamic>>> getAppointments() async {
+    final list = await _appointmentRepo.watchMyAppointments().first;
+    return list
+        .map((a) => {
+              'id': a.appointmentId,
+              'placeId': a.placeId,
+              'placeName': a.placeName,
+              'hospital_name': a.placeName,
+              'appointment_date': a.appointmentDate.toIso8601String(),
+              'appointment_time': a.appointmentTime,
+              'token_number': a.tokenNumber,
+              'status': a.bookingStatus,
+            })
+        .toList();
   }
 }

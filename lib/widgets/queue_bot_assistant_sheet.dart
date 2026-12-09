@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
 import 'package:smart_queue/services/api_service.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 
@@ -14,10 +15,8 @@ class QueueBotAssistantSheet extends StatefulWidget {
   });
 
   static void show(BuildContext context, {double? latitude, double? longitude}) {
-    showModalBottomSheet(
+    showAdaptiveSheet(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       builder: (context) => Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
@@ -43,6 +42,13 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
   ];
 
   bool _isTyping = false;
+
+  @override
+  void dispose() {
+    _inputController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   final List<String> _quickPrompts = [
     'Shortest hospital queue near me',
@@ -70,17 +76,11 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
     if (mounted) {
       setState(() {
         _isTyping = false;
-        if (response != null && response['reply'] != null) {
-          _messages.add({
-            'sender': 'bot',
-            'text': response['reply'] as String,
-          });
-        } else {
-          _messages.add({
-            'sender': 'bot',
-            'text': '⚡ All queue systems operating normally! Ask me about specific hospitals, temples, or dining spots.'
-          });
-        }
+        _messages.add({
+          'sender': 'bot',
+          'text': (response['reply'] as String?) ??
+              'Ask me about live hospital wait times, temple slots, or booking steps!',
+        });
       });
       _scrollToBottom();
     }

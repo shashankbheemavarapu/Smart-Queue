@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../models/restaurant_mock.dart';
+import '../../services/auth_service.dart';
 import 'dining_queue_confirmation_screen.dart';
 
 class RestaurantMenuScreen extends StatefulWidget {
@@ -304,7 +305,13 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
           const SizedBox(height: 6),
           Row(
             children: [
-              _avatar('S', 'Shashank'),
+              Builder(builder: (context) {
+                final displayName = AuthService().currentUserDisplayName;
+                final initial = displayName.isNotEmpty
+                    ? displayName[0].toUpperCase()
+                    : 'G';
+                return _avatar(initial, displayName);
+              }),
               const SizedBox(width: 8),
               _avatar('A', 'Arun'),
               const SizedBox(width: 8),

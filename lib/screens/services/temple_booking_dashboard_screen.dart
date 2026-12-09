@@ -4,7 +4,11 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
+import '../../core/responsive/breakpoints.dart';
+import '../../core/responsive/responsive_layout.dart';
 import '../../models/temple_booking_mock.dart';
+import '../../services/osm_places_service.dart';
+import '../../theme/app_colors.dart';
 import 'temple_details_screen.dart';
 
 class TempleBookingDashboardScreen extends StatefulWidget {
@@ -23,8 +27,10 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
   bool _hasError = false;
   bool _locationDisabled = false;
 
-  // Selected carousel temples
-  final List<TempleBookingMock> _featuredTemples = mockTemples.sublist(0, 5);
+  final OsmPlacesService _placesService = OsmPlacesService();
+  List<TempleBookingMock> _temples = List<TempleBookingMock>.from(mockTemples);
+  List<TempleBookingMock> get _featuredTemples => _temples.take(5).toList();
+  bool _usingDemoFallback = false;
 
   @override
   void initState() {
@@ -40,17 +46,76 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
     super.dispose();
   }
 
-  void _startSimulatedLoading() {
+  Future<void> _startSimulatedLoading() async {
     setState(() {
       _isLoading = true;
       _hasError = false;
       _locationDisabled = false;
+      _usingDemoFallback = false;
     });
-    Future.delayed(const Duration(milliseconds: 800), () {
-      if (mounted) {
-        setState(() => _isLoading = false);
+    try {
+      final pos = await _placesService.getCurrentOrFallbackPosition();
+      final places = await _placesService.getNearbyPlaces(
+        position: pos,
+        categoryType: 'Temple',
+        radiusInMeters: 10000,
+      );
+      if (!mounted) return;
+      if (places.isNotEmpty) {
+        final mapped = places.take(12).toList().asMap().entries.map((entry) {
+          final i = entry.key;
+          final p = entry.value;
+          final base = mockTemples[i % mockTemples.length];
+          return TempleBookingMock(
+            id: p.placeId,
+            name: p.name,
+            location: p.address,
+            imageUrl: base.imageUrl,
+            status: p.openNow ? 'OPEN NOW' : 'LIMITED SLOTS',
+            queueStatus: p.openNow ? 'Low Crowd' : 'Moderate Crowd',
+            waitTime: '${p.avgWaitMinutes}m',
+            crowdLevel: base.crowdLevel,
+            bestTime: base.bestTime,
+            bestDay: base.bestDay,
+            slotsLeft: base.slotsLeft,
+            nextSlot: base.nextSlot,
+            bookingType: base.bookingType,
+            rating: p.rating,
+            openingTime: base.openingTime,
+            suprabhathamTime: base.suprabhathamTime,
+            closingTime: base.closingTime,
+            freeDarshanWait: base.freeDarshanWait,
+            specialEntryWait: base.specialEntryWait,
+            specialEntryPrice: base.specialEntryPrice,
+            vipDarshanWait: base.vipDarshanWait,
+            vipDarshanPrice: base.vipDarshanPrice,
+            sevaAvailable: base.sevaAvailable,
+            forecastMorning: base.forecastMorning,
+            forecastAfternoon: base.forecastAfternoon,
+            forecastEvening: base.forecastEvening,
+            forecastNight: base.forecastNight,
+            facilities: base.facilities,
+          );
+        }).toList();
+        setState(() {
+          _temples = mapped;
+          _isLoading = false;
+        });
+        return;
       }
-    });
+      setState(() {
+        _temples = List<TempleBookingMock>.from(mockTemples);
+        _usingDemoFallback = true;
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _temples = List<TempleBookingMock>.from(mockTemples);
+        _usingDemoFallback = true;
+        _isLoading = false;
+      });
+    }
   }
 
   void _startCarouselTimer() {
@@ -79,25 +144,20 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isTablet = screenWidth > 800;
-    final int crossAxisCount = isTablet ? 3 : 2;
-    final double childAspectRatio = isTablet ? 0.85 : 0.72;
-
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFF),
+      backgroundColor: context.colors.background,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: context.colors.cardBackground,
         elevation: 0,
         centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Color(0xFF0F172A)),
+          icon: Icon(Icons.arrow_back, color: context.colors.textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
           'Darshan Queue & Pilgrim Booking',
           style: GoogleFonts.poppins(
-            color: const Color(0xFF0F172A),
+            color: context.colors.textPrimary,
             fontWeight: FontWeight.bold,
             fontSize: 18,
           ),
@@ -108,7 +168,7 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
             onPressed: _startSimulatedLoading,
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Color(0xFF0F172A)),
+            icon: Icon(Icons.more_vert, color: context.colors.textPrimary),
             onSelected: _triggerError,
             itemBuilder: (context) => [
               const PopupMenuItem(value: 'network', child: Text('Simulate Network Error')),
@@ -122,12 +182,12 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
           _startSimulatedLoading();
         },
         color: const Color(0xFFEA580C),
-        child: _buildBody(crossAxisCount, childAspectRatio),
+        child: _buildBody(),
       ),
     );
   }
 
-  Widget _buildBody(int crossAxisCount, double childAspectRatio) {
+  Widget _buildBody() {
     if (_isLoading) {
       return _buildShimmerLoading();
     }
@@ -138,75 +198,74 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
       return _buildErrorState('Enable location access to find nearby temples.');
     }
 
-    return CustomScrollView(
-      slivers: [
-        // Featured Carousel
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: _buildFeaturedCarousel(),
-          ),
-        ),
-
-        // AI recommendation
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: _buildAiRecommendationCard(),
-          ),
-        ),
-
-        // Section Title
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Popular Temples Near You',
-                  style: GoogleFonts.poppins(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: const Color(0xFF0F172A),
-                  ),
+    return DesktopScrollbar(
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 32),
+        child: ResponsiveCenter(
+          maxWidth: 1200,
+          applyHorizontalPadding: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: _buildFeaturedCarousel(),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: _buildAiRecommendationCard(),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _usingDemoFallback
+                            ? 'Popular Temples (Demo data)'
+                            : 'Popular Temples Near You',
+                        style: GoogleFonts.poppins(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: context.colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'See all',
+                      style: GoogleFonts.poppins(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFFEA580C),
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  'See all',
-                  style: GoogleFonts.poppins(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFFEA580C),
-                  ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: ResponsiveGrid.builder(
+                  maxCrossAxisExtent: context.isMobile ? 220 : 280,
+                  mainAxisExtent: context.isMobile ? 415 : 400,
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 14,
+                  itemCount: _temples.length,
+                  itemBuilder: (context, index) {
+                    final temple = _temples[index];
+                    return TempleGridCard(temple: temple)
+                        .animate(delay: (80 * index).ms)
+                        .fade(duration: 400.ms)
+                        .slideY(begin: 0.08, end: 0);
+                  },
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-
-        // Responsive Grid List
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: crossAxisCount,
-              crossAxisSpacing: 14,
-              mainAxisSpacing: 14,
-              childAspectRatio: childAspectRatio,
-            ),
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                final temple = mockTemples[index];
-                return TempleGridCard(temple: temple)
-                    .animate(delay: (100 * index).ms)
-                    .fade(duration: 450.ms)
-                    .slideY(begin: 0.1, end: 0);
-              },
-              childCount: mockTemples.length,
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -214,9 +273,11 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
   Widget _buildFeaturedCarousel() {
     return Column(
       children: [
-        SizedBox(
-          height: 240,
-          child: PageView.builder(
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 280),
+          child: SizedBox(
+            height: context.isDesktop ? 280 : 240,
+            child: PageView.builder(
             controller: _carouselController,
             onPageChanged: (index) {
               _carouselCurrentPage = index;
@@ -242,10 +303,35 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
                       fit: StackFit.expand,
                       children: [
                         // Image
-                        CachedNetworkImage(
-                          imageUrl: t.imageUrl,
-                          fit: BoxFit.cover,
-                        ),
+                        t.imageUrl.startsWith('http')
+                            ? CachedNetworkImage(
+                                imageUrl: t.imageUrl,
+                                fit: BoxFit.cover,
+                                errorWidget: (context, url, error) => Container(
+                                  color: context.colors.iceBlue,
+                                  child: Center(
+                                    child: Icon(
+                                      Icons.temple_hindu_rounded,
+                                      size: 48,
+                                      color: context.colors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Image.asset(
+                                t.imageUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) => Container(
+                                  color: context.colors.iceBlue,
+                                  child: Center(
+                                    child: Icon(
+                                      Icons.temple_hindu_rounded,
+                                      size: 48,
+                                      color: context.colors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
                         // Dark overlay
                         Container(
                           decoration: BoxDecoration(
@@ -261,7 +347,9 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
                           top: 16,
                           left: 16,
                           right: 16,
-                          child: Row(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -272,7 +360,6 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
                                 child: Text('🟢 OPEN NOW',
                                     style: GoogleFonts.poppins(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                               ),
-                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                 decoration: BoxDecoration(
@@ -301,11 +388,25 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
                                 children: [
                                   const Icon(Icons.location_on, color: Colors.white70, size: 13),
                                   const SizedBox(width: 4),
-                                  Text(t.location, style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11)),
-                                  const Spacer(),
+                                  Expanded(
+                                    child: Text(
+                                      t.location,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
                                   const Icon(Icons.access_time, color: Colors.white70, size: 13),
                                   const SizedBox(width: 4),
-                                  Text('Avg Wait: ${t.waitTime}', style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+                                  Flexible(
+                                    child: Text(
+                                      'Avg Wait: ${t.waitTime}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 12),
@@ -348,6 +449,7 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
               );
             },
           ),
+        ),
         ),
         const SizedBox(height: 12),
         SmoothPageIndicator(
@@ -483,7 +585,7 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
             Text(
               message,
               textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(fontSize: 15, color: const Color(0xFF475569), fontWeight: FontWeight.w600, height: 1.5),
+              style: GoogleFonts.poppins(fontSize: 15, color: context.colors.textSecondary, fontWeight: FontWeight.w600, height: 1.5),
             ),
             const SizedBox(height: 20),
             ElevatedButton(
@@ -593,6 +695,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
     final badgeColor = _getBadgeColor(widget.temple.status);
 
     return MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: GestureDetector(
@@ -605,7 +708,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
           curve: Curves.easeOutCubic,
           child: Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.colors.cardBackground,
               borderRadius: BorderRadius.circular(24),
               boxShadow: [
                 BoxShadow(
@@ -614,7 +717,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
                   offset: const Offset(0, 8),
                 ),
               ],
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: Theme.of(context).dividerColor),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -624,12 +727,43 @@ class _TempleGridCardState extends State<TempleGridCard> {
                   children: [
                     ClipRRect(
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(23)),
-                      child: CachedNetworkImage(
-                        imageUrl: widget.temple.imageUrl,
-                        height: 180,
-                        width: double.infinity,
-                        fit: BoxFit.cover,
-                      ),
+                      child: widget.temple.imageUrl.startsWith('http')
+                          ? CachedNetworkImage(
+                              imageUrl: widget.temple.imageUrl,
+                              height: 180,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              errorWidget: (context, url, error) => Container(
+                                height: 180,
+                                width: double.infinity,
+                                color: context.colors.iceBlue,
+                                child: Center(
+                                  child: Icon(
+                                    Icons.temple_hindu_rounded,
+                                    size: 40,
+                                    color: context.colors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : Image.asset(
+                              widget.temple.imageUrl,
+                              height: 180,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) => Container(
+                                height: 180,
+                                width: double.infinity,
+                                color: context.colors.iceBlue,
+                                child: Center(
+                                  child: Icon(
+                                    Icons.temple_hindu_rounded,
+                                    size: 40,
+                                    color: context.colors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
                     ),
                     Positioned(
                       top: 8,
@@ -659,19 +793,19 @@ class _TempleGridCardState extends State<TempleGridCard> {
                         // Name & location
                         Text(
                           widget.temple.name,
-                          style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.bold, color: const Color(0xFF0F172A)),
+                          style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
                         Row(
                           children: [
-                            const Icon(Icons.location_on, size: 10, color: Color(0xFF94A3B8)),
+                            Icon(Icons.location_on, size: 10, color: context.colors.textSecondary),
                             const SizedBox(width: 3),
                             Expanded(
                               child: Text(
                                 widget.temple.location,
-                                style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF94A3B8), fontWeight: FontWeight.w500),
+                                style: GoogleFonts.poppins(fontSize: 10.5, color: context.colors.textSecondary, fontWeight: FontWeight.w500),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -686,7 +820,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
                           children: [
                             _buildLiveQueueBadge(widget.temple.queueStatus),
                             Text('⏱ ${widget.temple.waitTime}',
-                                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF475569))),
+                                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: context.colors.textSecondary)),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -695,7 +829,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Crowd Level', style: GoogleFonts.poppins(fontSize: 10, color: const Color(0xFF94A3B8), fontWeight: FontWeight.w600)),
+                            Text('Crowd Level', style: GoogleFonts.poppins(fontSize: 10, color: context.colors.textSecondary, fontWeight: FontWeight.w600)),
                             Text(widget.temple.crowdLevel, style: GoogleFonts.poppins(fontSize: 10, fontWeight: FontWeight.bold, color: _getCrowdBarColor(widget.temple.crowdLevel))),
                           ],
                         ),
@@ -737,7 +871,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
                             const Icon(Icons.calendar_month, color: Color(0xFFEA580C), size: 12),
                             const SizedBox(width: 4),
                             Text('Best Day: ${widget.temple.bestDay}',
-                                style: GoogleFonts.poppins(fontSize: 9, color: const Color(0xFF475569), fontWeight: FontWeight.w600)),
+                                style: GoogleFonts.poppins(fontSize: 9, color: context.colors.textSecondary, fontWeight: FontWeight.w600)),
                           ],
                         ),
                         const Spacer(),
@@ -747,7 +881,7 @@ class _TempleGridCardState extends State<TempleGridCard> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFF),
+                            color: context.colors.background,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Column(

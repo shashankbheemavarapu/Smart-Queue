@@ -74,6 +74,10 @@ class NearbyPlace {
     // opening_hours tag: we just default to open unless explicitly closed
     final bool openNow = _isOpenNow(tags['opening_hours']);
 
+    final resolvedCategory = categoryType == 'All'
+        ? _inferCategoryFromTags(tags)
+        : categoryType;
+
     return NearbyPlace(
       placeId: '$type/$id',
       osmId: id,
@@ -85,10 +89,27 @@ class NearbyPlace {
       rating: rating,
       userRatingsTotal: ratingsTotal,
       openNow: openNow,
-      category: categoryType,
+      category: resolvedCategory,
       imageUrl: null,
       avgWaitMinutes: 15,
     );
+  }
+
+  static String _inferCategoryFromTags(Map<String, dynamic> tags) {
+    final amenity = tags['amenity']?.toString().toLowerCase() ?? '';
+    if (amenity == 'hospital' ||
+        amenity == 'clinic' ||
+        tags['healthcare'] != null) {
+      return 'Hospital';
+    }
+    if (amenity == 'place_of_worship') return 'Temple';
+    if (amenity == 'restaurant' ||
+        amenity == 'cafe' ||
+        amenity == 'fast_food') {
+      return 'Restaurant';
+    }
+    if (amenity == 'bank') return 'Bank';
+    return 'Govt Office';
   }
 
   /// Parse a Nominatim search result.

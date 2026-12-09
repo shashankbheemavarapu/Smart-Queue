@@ -1,0 +1,103 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Users can read/write only their own profile document and saved places.
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      match /saved_places/{placeId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    // Any signed-in user can read live queues; counters only increment atomically
+    // alongside a newly issued token in the same transaction.
+    match /queues/{placeId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.lastIssuedNumber == 1
+        && request.resource.data.nowServingNumber == 0
+        && request.resource.data.waitingCount == 1;
+
+      allow update: if isSignedIn()
+        && request.resource.data.lastIssuedNumber == resource.data.lastIssuedNumber + 1
+        && request.resource.data.waitingCount == resource.data.waitingCount + 1
+        && request.resource.data.nowServingNumber == resource.data.nowServingNumber
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['lastIssuedNumber', 'waitingCount', 'updatedAt']);
+
+      allow delete: if false;
+
+      match /doctors/{doctorId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    // Users can read/create their own tokens and cancel their own waiting tokens.
+    match /tokens/{tokenId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.placeId is string
+        && request.resource.data.positionNumber is int
+        && getAfter(/databases/$(database)/documents/queues/$(request.resource.data.placeId)).data.lastIssuedNumber
+             == request.resource.data.positionNumber;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status == 'cancelled';
+
+      allow delete: if false;
+    }
+
+    // Users can read/create/cancel only their own appointments.
+    match /appointments/{appointmentId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['bookingStatus', 'updatedAt'])
+        && request.resource.data.bookingStatus == 'cancelled';
+
+      allow delete: if false;
+    }
+
+    // Users can read/create/cancel only their own temple/dining bookings.
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status == 'cancelled';
+
+      allow delete: if false;
+    }
+
+    // Deny all other paths by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

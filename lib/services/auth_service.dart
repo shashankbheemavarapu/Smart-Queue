@@ -1,0 +1,370 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// User-facing exception thrown by [AuthService].
+class AuthException implements Exception {
+  final String message;
+  final String? code;
+
+  const AuthException(this.message, {this.code});
+
+  @override
+  String toString() => message;
+}
+
+class AuthService {
+  static const String _localOnboardingKey = 'onboarding_completed';
+
+  final FirebaseAuth? _injectedAuth;
+  final FirebaseFirestore? _injectedFirestore;
+  bool _googleInitialized = false;
+
+  AuthService({
+    FirebaseAuth? auth,
+    FirebaseFirestore? firestore,
+  })  : _injectedAuth = auth,
+        _injectedFirestore = firestore;
+
+  bool get _isFirebaseReady => Firebase.apps.isNotEmpty;
+
+  FirebaseAuth get _auth => _injectedAuth ?? FirebaseAuth.instance;
+  FirebaseFirestore get _firestore =>
+      _injectedFirestore ?? FirebaseFirestore.instance;
+
+  User? get currentUser {
+    if (!_isFirebaseReady && _injectedAuth == null) return null;
+    return _auth.currentUser;
+  }
+
+  String? get currentUserId => currentUser?.uid;
+
+  String get currentUserDisplayName {
+    final user = currentUser;
+    if (user == null) return 'there';
+    if (user.isAnonymous) return 'Guest';
+    final displayName = user.displayName?.trim();
+    if (displayName != null && displayName.isNotEmpty) {
+      return displayName;
+    }
+    final email = user.email?.trim();
+    if (email != null && email.contains('@')) {
+      return email.split('@').first;
+    }
+    return 'there';
+  }
+
+  Stream<User?> authStateChanges() {
+    if (!_isFirebaseReady && _injectedAuth == null) {
+      return Stream.value(null);
+    }
+    return _auth.authStateChanges();
+  }
+
+  Future<UserCredential> signUpWithEmail(
+    String name,
+    String email,
+    String password,
+  ) async {
+    _requireFirebase();
+    try {
+      final credential = await _auth.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      final user = credential.user;
+      if (user != null) {
+        final trimmedName = name.trim();
+        await user.updateDisplayName(trimmedName);
+        await user.reload();
+        await _createOrUpdateUserDoc(
+          _auth.currentUser ?? user,
+          displayName: trimmedName,
+          createIfMissingOnly: false,
+        );
+      }
+      return credential;
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(mapAuthError(e), code: e.code);
+    } on FirebaseException catch (e) {
+      throw AuthException(
+        e.message ?? 'Could not save user profile.',
+        code: e.code,
+      );
+    } catch (e) {
+      throw AuthException('Sign up failed: $e');
+    }
+  }
+
+  Future<UserCredential> signInWithEmail(
+    String email,
+    String password,
+  ) async {
+    _requireFirebase();
+    try {
+      final credential = await _auth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      final user = credential.user;
+      if (user != null) {
+        await _createOrUpdateUserDoc(user, createIfMissingOnly: true);
+      }
+      return credential;
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(mapAuthError(e), code: e.code);
+    } catch (e) {
+      throw AuthException('Sign in failed: $e');
+    }
+  }
+
+  Future<void> sendPasswordReset(String email) async {
+    _requireFirebase();
+    try {
+      await _auth.sendPasswordResetEmail(email: email.trim());
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(mapAuthError(e), code: e.code);
+    } catch (e) {
+      throw AuthException('Could not send password reset email: $e');
+    }
+  }
+
+  Future<UserCredential> signInAsGuest() async {
+    _requireFirebase();
+    try {
+      final credential = await _auth.signInAnonymously();
+      final user = credential.user;
+      if (user != null) {
+        await _createOrUpdateUserDoc(
+          user,
+          displayName: 'Guest User',
+          createIfMissingOnly: true,
+        );
+      }
+      return credential;
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(mapAuthError(e), code: e.code);
+    } catch (e) {
+      throw AuthException('Guest sign-in failed: $e');
+    }
+  }
+
+  Future<UserCredential> signInWithGoogle() async {
+    _requireFirebase();
+    try {
+      late final UserCredential credential;
+      if (kIsWeb) {
+        final provider = GoogleAuthProvider()..addScope('email');
+        credential = await _auth.signInWithPopup(provider);
+      } else {
+        if (!_googleInitialized) {
+          await GoogleSignIn.instance.initialize();
+          _googleInitialized = true;
+        }
+        final account = await GoogleSignIn.instance.authenticate();
+        final idToken = account.authentication.idToken;
+        final authz = await account.authorizationClient.authorizationForScopes(
+          const ['email', 'profile'],
+        );
+        if (idToken == null && authz?.accessToken == null) {
+          throw const AuthException(
+            'Google did not return valid authentication tokens.',
+          );
+        }
+        final oauthCredential = GoogleAuthProvider.credential(
+          idToken: idToken,
+          accessToken: authz?.accessToken,
+        );
+        credential = await _auth.signInWithCredential(oauthCredential);
+      }
+
+      final user = credential.user;
+      if (user != null) {
+        await _createOrUpdateUserDoc(user, createIfMissingOnly: true);
+      }
+      return credential;
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled ||
+          e.code == GoogleSignInExceptionCode.interrupted) {
+        throw const AuthException(
+          'Google sign-in was cancelled.',
+          code: 'popup-closed-by-user',
+        );
+      }
+      throw AuthException(
+        e.description ?? 'Google sign-in failed (${e.code.name}).',
+        code: e.code.name,
+      );
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(mapAuthError(e), code: e.code);
+    } on AuthException {
+      rethrow;
+    } catch (e) {
+      throw AuthException('Google sign-in failed: $e');
+    }
+  }
+
+  Future<void> signOut() async {
+    if (!_isFirebaseReady && _injectedAuth == null) return;
+    if (!kIsWeb && _googleInitialized) {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
+    await _auth.signOut();
+  }
+
+  Future<void> markLocalOnboardingSeen() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_localOnboardingKey, true);
+  }
+
+  Future<bool> hasSeenLocalOnboarding() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_localOnboardingKey) ?? false;
+  }
+
+  Future<void> completeOnboardingForUser() async {
+    await markLocalOnboardingSeen();
+    final uid = currentUserId;
+    if (uid == null || !_isFirebaseReady) return;
+    await _firestore.collection('users').doc(uid).set(
+      {
+        'onboardingCompleted': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+  }
+
+  Stream<Map<String, dynamic>?> watchUserProfile(String uid) {
+    if (!_isFirebaseReady && _injectedFirestore == null) {
+      return Stream.value(null);
+    }
+    return _firestore.collection('users').doc(uid).snapshots().map((snap) {
+      if (!snap.exists) return null;
+      return snap.data();
+    });
+  }
+
+  Future<Map<String, dynamic>?> fetchUserProfile() async {
+    final user = currentUser;
+    if (user == null) return null;
+    final snap = await _firestore.collection('users').doc(user.uid).get();
+    if (!snap.exists) {
+      await _createOrUpdateUserDoc(user, createIfMissingOnly: true);
+      final refreshed = await _firestore.collection('users').doc(user.uid).get();
+      return refreshed.data();
+    }
+    return snap.data();
+  }
+
+  Future<Map<String, dynamic>> updateUserProfile(
+    Map<String, dynamic> updateData,
+  ) async {
+    _requireFirebase();
+    final user = currentUser;
+    if (user == null) {
+      throw const AuthException('Please sign in to update your profile.');
+    }
+
+    final payload = Map<String, dynamic>.from(updateData);
+    payload['updatedAt'] = FieldValue.serverTimestamp();
+
+    final newName = payload['full_name']?.toString().trim() ??
+        payload['fullName']?.toString().trim();
+    if (newName != null && newName.isNotEmpty) {
+      payload['fullName'] = newName;
+      payload['full_name'] = newName;
+      await user.updateDisplayName(newName);
+    }
+
+    await _firestore.collection('users').doc(user.uid).set(
+          payload,
+          SetOptions(merge: true),
+        );
+
+    final updated = await _firestore.collection('users').doc(user.uid).get();
+    return updated.data() ?? payload;
+  }
+
+  Future<void> _createOrUpdateUserDoc(
+    User user, {
+    String? displayName,
+    required bool createIfMissingOnly,
+  }) async {
+    final docRef = _firestore.collection('users').doc(user.uid);
+    if (createIfMissingOnly) {
+      final existing = await docRef.get();
+      if (existing.exists) return;
+    }
+
+    final seenLocal = await hasSeenLocalOnboarding();
+    final resolvedName = (displayName != null && displayName.trim().isNotEmpty)
+        ? displayName.trim()
+        : (user.displayName?.trim().isNotEmpty == true
+            ? user.displayName!.trim()
+            : (user.isAnonymous
+                ? 'Guest User'
+                : (user.email?.split('@').first ?? 'SmartQueue User')));
+
+    await docRef.set(
+      {
+        'uid': user.uid,
+        'fullName': resolvedName,
+        'full_name': resolvedName,
+        'email': user.email ?? '',
+        'phone': user.phoneNumber ?? '',
+        'photoUrl': user.photoURL,
+        'isAnonymous': user.isAnonymous,
+        'memberTier': user.isAnonymous ? 'Guest Access' : 'FastPass Member',
+        'geofenceEnabled': true,
+        'notificationsEnabled': true,
+        'onboardingCompleted': seenLocal,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+  }
+
+  void _requireFirebase() {
+    if (!_isFirebaseReady && _injectedAuth == null) {
+      throw const AuthException(
+        'Firebase is not initialized. Please check your configuration and restart.',
+      );
+    }
+  }
+
+  static String mapAuthError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'wrong-password':
+      case 'invalid-credential':
+        return 'Incorrect email or password. Please check and try again.';
+      case 'user-not-found':
+        return 'No account found with this email address.';
+      case 'email-already-in-use':
+        return 'An account already exists with this email address.';
+      case 'weak-password':
+        return 'Password is too weak. Please choose at least 6 characters.';
+      case 'invalid-email':
+        return 'Please enter a valid email address.';
+      case 'popup-closed-by-user':
+      case 'cancelled-popup-request':
+        return 'Sign-in popup was closed before completion.';
+      case 'network-request-failed':
+        return 'Network error. Please check your internet connection.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait a moment before trying again.';
+      case 'user-disabled':
+        return 'This account has been disabled.';
+      case 'operation-not-allowed':
+        return 'This sign-in method is not enabled in Firebase Authentication.';
+      default:
+        return e.message ?? 'Authentication failed (${e.code}).';
+    }
+  }
+}

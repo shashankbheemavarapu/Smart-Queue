@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:smart_queue/repositories/appointment_repository.dart';
+import 'package:smart_queue/repositories/booking_repository.dart';
+import 'package:smart_queue/repositories/queue_repository.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/widgets/glass_card.dart';
 import 'package:smart_queue/services/api_service.dart';
@@ -14,6 +17,16 @@ class AnalyticsDashboard extends StatefulWidget {
 
 class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
   Map<String, dynamic>? _stats;
+  List<double> _weeklyActivity = const [0, 0, 0, 0, 0, 0, 0];
+  List<FlSpot> _monthlySpots = const [
+    FlSpot(0, 0),
+    FlSpot(1, 0),
+    FlSpot(2, 0),
+    FlSpot(3, 0),
+    FlSpot(4, 0),
+    FlSpot(5, 0),
+  ];
+  bool _hasRealData = false;
   bool _isLoading = true;
 
   @override
@@ -23,10 +36,53 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
   }
 
   Future<void> _fetchStats() async {
-    final stats = await ApiService.getDashboardStats('Guest');
+    final stats = await ApiService.getDashboardStats();
+    final tokens = await QueueRepository().watchMyTokens().first;
+    final appointments = await AppointmentRepository().watchMyAppointments().first;
+    final bookings = await BookingRepository().watchMyBookings().first;
+
+    final countsPerWeekday = List<int>.filled(7, 0);
+    final allDates = <DateTime>[
+      ...tokens.map((e) => e.createdAt),
+      ...appointments.map((e) => e.createdAt),
+      ...bookings.map((e) => e.createdAt),
+    ];
+
+    for (final dt in allDates) {
+      final idx = (dt.weekday - 1).clamp(0, 6);
+      countsPerWeekday[idx]++;
+    }
+    final maxDay = countsPerWeekday.reduce((a, b) => a > b ? a : b);
+    final normalizedWeekly = maxDay == 0
+        ? const [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        : countsPerWeekday.map((c) => (c / maxDay).clamp(0.0, 1.0)).toList();
+
+    final now = DateTime.now();
+    final monthlyHours = List<double>.filled(6, 0);
+    for (final t in tokens) {
+      final monthDiff = (now.year - t.createdAt.year) * 12 +
+          (now.month - t.createdAt.month);
+      if (monthDiff >= 0 && monthDiff < 6) {
+        monthlyHours[5 - monthDiff] += t.estimatedWaitMinutes / 60.0;
+      }
+    }
+    for (final a in appointments) {
+      final monthDiff = (now.year - a.createdAt.year) * 12 +
+          (now.month - a.createdAt.month);
+      if (monthDiff >= 0 && monthDiff < 6) {
+        monthlyHours[5 - monthDiff] += 0.35;
+      }
+    }
+
     if (mounted) {
       setState(() {
         _stats = stats;
+        _hasRealData = allDates.isNotEmpty;
+        _weeklyActivity = normalizedWeekly;
+        _monthlySpots = List.generate(
+          6,
+          (i) => FlSpot(i.toDouble(), double.parse(monthlyHours[i].toStringAsFixed(2))),
+        );
         _isLoading = false;
       });
     }
@@ -78,6 +134,13 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildSummaryGrid(context, queuesJoined, timeSaved, mostVisited, avgDuration),
+            if (!_hasRealData) ...[
+              const SizedBox(height: 12),
+              Text(
+                'No completed queue activity yet — stats update automatically as you join queues and book appointments.',
+                style: TextStyle(color: context.colors.textSecondary, fontSize: 12),
+              ),
+            ],
             SizedBox(height: 24),
             _buildTimeSavedChart(context),
             SizedBox(height: 24),
@@ -188,14 +251,7 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
                 maxY: 20,
                 lineBarsData: [
                   LineChartBarData(
-                    spots: const [
-                      FlSpot(0, 5),
-                      FlSpot(1, 8),
-                      FlSpot(2, 6),
-                      FlSpot(3, 12),
-                      FlSpot(4, 15),
-                      FlSpot(5, 14.5),
-                    ],
+                    spots: _monthlySpots,
                     isCurved: true,
                     gradient: context.colors.primaryGradient,
                     barWidth: 4,
@@ -231,7 +287,7 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: List.generate(7, (index) {
               List<String> days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-              List<double> activity = [0.2, 0.8, 0.4, 0.1, 0.9, 0.3, 0.0];
+              List<double> activity = _weeklyActivity;
               return Column(
                 children: [
                   Container(

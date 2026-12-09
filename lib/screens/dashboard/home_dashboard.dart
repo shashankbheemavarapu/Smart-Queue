@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:provider/provider.dart';
+import 'package:smart_queue/core/responsive/breakpoints.dart';
+import 'package:smart_queue/core/responsive/responsive_layout.dart';
 import 'package:smart_queue/theme/app_colors.dart';
+import 'package:smart_queue/theme/theme_provider.dart';
 import 'package:smart_queue/widgets/glass_card.dart';
 import 'package:smart_queue/screens/dashboard/dashboard_view.dart';
 import 'package:smart_queue/screens/services/services_screen.dart';
@@ -29,165 +33,299 @@ class _HomeDashboardState extends State<HomeDashboard> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBody: true,
-      body: _pages[_currentIndex],
-      bottomNavigationBar: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-        child: GlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-          child: SafeArea(
-            bottom: false,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _buildNavItem(0, FontAwesomeIcons.house, 'Home'),
-                _buildNavItem(1, FontAwesomeIcons.magnifyingGlass, 'Services'),
-                _buildNavItem(2, FontAwesomeIcons.squarePlus, 'Book'),
-                _buildNavItem(3, FontAwesomeIcons.chartSimple, 'Analytics'),
-                _buildNavItem(4, FontAwesomeIcons.user, 'Profile'),
-              ],
-            ),
-          ),
-        ),
-      ),
-      floatingActionButton: Container(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: const LinearGradient(
-            colors: [Color(0xFF00D1FF), Color(0xFF0A84FF)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF00D1FF).withValues(alpha: 0.5),
-              blurRadius: 15,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: FloatingActionButton(
-          onPressed: _showAIAssistant,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          child: const FaIcon(FontAwesomeIcons.wandMagicSparkles, color: Colors.white),
-        ),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-    );
-  }
+    final isMobile = context.isMobile;
+    final isDesktop = context.isDesktop;
 
-  void _showAIAssistant() {
-    QueueBotAssistantSheet.show(context);
-  }
-
-  Widget _buildAIChatSheet() {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.7,
-      decoration: BoxDecoration(
-        color: context.colors.background,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-      ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [Color(0xFF00D1FF), Color(0xFF0A84FF)]),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
+    if (isMobile) {
+      return Scaffold(
+        backgroundColor: context.colors.background,
+        extendBody: true,
+        body: _pages[_currentIndex],
+        bottomNavigationBar: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: GlassCard(
+            padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+            child: SafeArea(
+              bottom: false,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    FaIcon(FontAwesomeIcons.wandMagicSparkles, color: Colors.white, size: 20),
-                    SizedBox(width: 12),
-                    Text('Smart AI Assistant', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                    _buildNavItem(0, FontAwesomeIcons.house, 'Home'),
+                    _buildNavItem(1, FontAwesomeIcons.magnifyingGlass, 'Services'),
+                    _buildNavItem(2, FontAwesomeIcons.squarePlus, 'Book'),
+                    _buildNavItem(3, FontAwesomeIcons.chartSimple, 'Analytics'),
+                    _buildNavItem(4, FontAwesomeIcons.user, 'Profile'),
                   ],
                 ),
-                IconButton(
-                  icon: Icon(Icons.close, color: Colors.white),
-                  onPressed: () => Navigator.pop(context),
-                )
-              ],
+              ),
             ),
+          ),
+        ),
+        floatingActionButton: Container(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              colors: [Color(0xFF00D1FF), Color(0xFF0A84FF)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF00D1FF).withValues(alpha: 0.5),
+                blurRadius: 15,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: FloatingActionButton(
+            onPressed: _showAIAssistant,
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            child: const FaIcon(FontAwesomeIcons.wandMagicSparkles, color: Colors.white),
+          ),
+        ),
+        floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: context.colors.background,
+      extendBody: false,
+      body: Row(
+        children: [
+          _buildSideNavigation(context, isDesktop: isDesktop),
+          VerticalDivider(
+            width: 1,
+            thickness: 1,
+            color: Theme.of(context).dividerColor,
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(24),
-              children: [
-                _buildChatBubble('Hello Alex! I notice you usually visit Apollo Hospital around this time. Would you like me to check the current queue status?', false),
-                SizedBox(height: 16),
-                _buildChatBubble('Yes, please.', true),
-                SizedBox(height: 16),
-                _buildChatBubble('The current wait time is 15 minutes. Should I book a token for you?', false),
-              ],
+            child: ResponsiveCenter(
+              maxWidth: 1200,
+              applyHorizontalPadding: false,
+              child: _pages[_currentIndex],
             ),
           ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(24, 0, 24, MediaQuery.of(context).viewInsets.bottom + 24),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
-                    ),
-                    child: const TextField(
-                      decoration: InputDecoration(
-                        hintText: 'Ask anything...',
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox(width: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: [Color(0xFF00D1FF), Color(0xFF0A84FF)]),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.send, color: Colors.white, size: 20),
-                )
-              ],
-            ),
-          )
         ],
       ),
     );
   }
 
-  Widget _buildChatBubble(String text, bool isUser) {
-    return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: isUser ? context.colors.primary : Colors.white,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isUser ? 16 : 0),
-            bottomRight: Radius.circular(isUser ? 0 : 16),
-          ),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 5)],
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: isUser ? Colors.white : context.colors.textPrimary,
-            fontSize: 14,
+  Widget _buildSideNavigation(BuildContext context, {required bool isDesktop}) {
+    final colors = context.colors;
+    return SizedBox(
+      width: isDesktop ? 240 : 88,
+      child: Material(
+        color: colors.cardBackground,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isDesktop ? 20 : 12,
+                  vertical: 20,
+                ),
+                child: Row(
+                  mainAxisAlignment: isDesktop
+                      ? MainAxisAlignment.start
+                      : MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        gradient: colors.primaryGradient,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Center(
+                        child: FaIcon(
+                          FontAwesomeIcons.qrcode,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                    if (isDesktop) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'SmartQueue',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: colors.textPrimary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: IntrinsicHeight(
+                    child: NavigationRail(
+                      extended: isDesktop,
+                      minExtendedWidth: 240,
+                      minWidth: 88,
+                      backgroundColor: Colors.transparent,
+                      labelType: isDesktop
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                      selectedIndex: _currentIndex,
+                      onDestinationSelected: (index) {
+                        setState(() => _currentIndex = index);
+                      },
+                      selectedIconTheme: IconThemeData(color: colors.primary),
+                      unselectedIconTheme: IconThemeData(color: colors.textSecondary),
+                      selectedLabelTextStyle: TextStyle(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      unselectedLabelTextStyle: TextStyle(
+                        color: colors.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      indicatorColor: colors.primary.withValues(alpha: 0.12),
+                      destinations: const [
+                        NavigationRailDestination(
+                          icon: FaIcon(FontAwesomeIcons.house, size: 18),
+                          label: Text('Home'),
+                        ),
+                        NavigationRailDestination(
+                          icon: FaIcon(FontAwesomeIcons.magnifyingGlass, size: 18),
+                          label: Text('Services'),
+                        ),
+                        NavigationRailDestination(
+                          icon: FaIcon(FontAwesomeIcons.squarePlus, size: 18),
+                          label: Text('Book'),
+                        ),
+                        NavigationRailDestination(
+                          icon: FaIcon(FontAwesomeIcons.chartSimple, size: 18),
+                          label: Text('Analytics'),
+                        ),
+                        NavigationRailDestination(
+                          icon: FaIcon(FontAwesomeIcons.user, size: 18),
+                          label: Text('Profile'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: Theme.of(context).dividerColor),
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isDesktop ? 16 : 8,
+                  vertical: 12,
+                ),
+                child: Column(
+                  children: [
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: isDesktop
+                            ? ElevatedButton.icon(
+                                onPressed: _showAIAssistant,
+                                icon: const FaIcon(
+                                  FontAwesomeIcons.wandMagicSparkles,
+                                  size: 16,
+                                ),
+                                label: const Text('Ask QueueBot'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: colors.primary,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              )
+                            : IconButton(
+                                tooltip: 'Ask QueueBot',
+                                onPressed: _showAIAssistant,
+                                icon: FaIcon(
+                                  FontAwesomeIcons.wandMagicSparkles,
+                                  color: colors.primary,
+                                  size: 18,
+                                ),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Consumer<ThemeProvider>(
+                      builder: (context, themeProvider, _) {
+                        final isDark = themeProvider.themeMode == ThemeMode.dark;
+                        if (!isDesktop) {
+                          return IconButton(
+                            tooltip: isDark ? 'Light Mode' : 'Dark Mode',
+                            onPressed: () => themeProvider.setTheme(
+                              isDark ? ThemeMode.light : ThemeMode.dark,
+                            ),
+                            icon: Icon(
+                              isDark ? FontAwesomeIcons.sun : FontAwesomeIcons.moon,
+                              color: colors.textSecondary,
+                              size: 18,
+                            ),
+                          );
+                        }
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => themeProvider.setTheme(
+                            isDark ? ThemeMode.light : ThemeMode.dark,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isDark ? FontAwesomeIcons.sun : FontAwesomeIcons.moon,
+                                  size: 16,
+                                  color: colors.textSecondary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    isDark ? 'Dark Mode' : 'Light Mode',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: colors.textPrimary,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                Switch(
+                                  value: isDark,
+                                  onChanged: (val) => themeProvider.setTheme(
+                                    val ? ThemeMode.dark : ThemeMode.light,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
+  }
+
+  void _showAIAssistant() {
+    QueueBotAssistantSheet.show(context);
   }
 
   Widget _buildNavItem(int index, IconData icon, String label) {

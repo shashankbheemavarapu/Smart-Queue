@@ -34,46 +34,56 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
 
   Future<void> _fetchDetails() async {
     try {
-      // Build details from the NearbyPlace — optionally enrich with Nominatim
       final svc = OsmPlacesService();
       final details = await svc.getPlaceDetails(widget.place);
+      if (!mounted) return;
       setState(() => _details = details);
 
-      // Compute Haversine distance from current GPS position
       try {
-        bool svcEnabled = await Geolocator.isLocationServiceEnabled();
+        final svcEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!mounted) return;
         if (svcEnabled) {
-          LocationPermission perm = await Geolocator.checkPermission();
+          final perm = await Geolocator.checkPermission();
+          if (!mounted) return;
           if (perm == LocationPermission.whileInUse ||
               perm == LocationPermission.always) {
             final pos = await Geolocator.getCurrentPosition(
-                desiredAccuracy: LocationAccuracy.high);
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+              ),
+            ).timeout(const Duration(seconds: 5));
+            if (!mounted) return;
             final dist = OsmPlacesService.haversineDistanceInfo(
-              pos.latitude, pos.longitude,
-              widget.place.latitude, widget.place.longitude,
+              pos.latitude,
+              pos.longitude,
+              widget.place.latitude,
+              widget.place.longitude,
             );
             setState(() => _distance = dist);
           }
         }
       } catch (_) {
-        // Use pre-computed distance from NearbyPlace if GPS fails
+        if (!mounted) return;
         if (widget.place.distanceInKm > 0) {
           final d = widget.place.distanceInKm;
           final distM = (d * 1000).round();
           setState(() => _distance = DistanceInfo(
-            distanceText:
-                d < 1 ? '$distM m' : '${d.toStringAsFixed(1)} km',
-            distanceValue: distM,
-            durationText: '${(d / 30 * 60).round()} min',
-            durationValue: (d / 30 * 3600).round(),
-            walkingDurationText: '${(d / 5 * 60).round()} min walk',
-          ));
+                distanceText:
+                    d < 1 ? '$distM m' : '${d.toStringAsFixed(1)} km',
+                distanceValue: distM,
+                durationText: '${(d / 30 * 60).round()} min',
+                durationValue: (d / 30 * 3600).round(),
+                walkingDurationText: '${(d / 5 * 60).round()} min walk',
+              ));
         }
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _errorMessage = 'Failed to load details: $e');
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
