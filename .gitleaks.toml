@@ -1,0 +1,13 @@
+title = "SmartQueue Gitleaks Configuration"
+
+[extend]
+# Keep all built-in Gitleaks secret detection rules active without suppressing real findings.
+useDefault = true
+
+[allowlist]
+description = "Exclude generated build caches and test fixtures only"
+paths = [
+  '''^\.dart_tool/''',
+  '''^build/''',
+  '''^reports/''',
+]

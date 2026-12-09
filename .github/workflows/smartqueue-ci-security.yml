@@ -1,0 +1,554 @@
+name: SmartQueue CI/CD, Security & Test Report
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      staging_url:
+        description: "Safe non-production staging URL for OWASP ZAP DAST (optional)"
+        required: false
+        default: ""
+      high_severity_waiver:
+        description: "Documented approval reason/ticket to waive High (never Critical) findings"
+        required: false
+        default: ""
+  schedule:
+    # Weekly automated security & dependency audit every Monday at 02:00 UTC
+    - cron: "0 2 * * 1"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sast:
+    name: Phase 2 - SAST & Static Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Prepare report directory
+        run: mkdir -p reports
+
+      - name: Run flutter analyze
+        id: analyze
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub 2>&1 | tee reports/flutter_analyze.txt
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Run Dart formatting & quality check
+        id: format
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          set +e
+          dart format --output=none --set-exit-if-changed lib test 2>&1 | tee reports/dart_format.txt
+          FMT_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          if [ "$FMT_CODE" -eq 0 ]; then
+            echo "{\"status\":\"PASS\",\"duration\":\"${DUR}s\",\"notes\":\"All Dart files formatted cleanly.\"}" > reports/dart_format_status.json
+          else
+            echo "{\"status\":\"FAIL\",\"duration\":\"${DUR}s\",\"notes\":\"Formatting differences detected in lib/ or test/.\"}" > reports/dart_format_status.json
+          fi
+
+      - name: Run Semgrep SAST scan
+        id: semgrep
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          python3 -m pip install --quiet semgrep
+          set +e
+          semgrep scan \
+            --config .semgrep/smartqueue_rules.yml \
+            --config p/secrets \
+            --config p/security-audit \
+            --json \
+            --output reports/semgrep.json \
+            . 2>&1 | tee reports/semgrep.log
+          SG_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          if [ -f reports/semgrep.json ]; then
+            echo "{\"status\":\"EXECUTED\",\"exit_code\":${SG_CODE},\"duration\":\"${DUR}s\"}" > reports/semgrep_status.json
+          else
+            echo "{\"status\":\"BLOCKED\",\"exit_code\":${SG_CODE},\"duration\":\"${DUR}s\",\"notes\":\"Semgrep failed to emit semgrep.json (exit ${SG_CODE}).\"}" > reports/semgrep_status.json
+          fi
+
+      - name: Upload SAST artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-reports
+          path: |
+            reports/flutter_analyze.txt
+            reports/dart_format.txt
+            reports/dart_format_status.json
+            reports/semgrep.json
+            reports/semgrep.log
+            reports/semgrep_status.json
+
+  dependency_scan:
+    name: Phase 4 - Dependency & Secret Scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history for secret scanning
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare report directory
+        run: mkdir -p reports
+
+      - name: Install Gitleaks & Trivy
+        shell: bash
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.58.2
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
+
+      - name: Run Gitleaks secret scan
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          set +e
+          gitleaks detect \
+            --source . \
+            --config .gitleaks.toml \
+            --report-format json \
+            --report-path reports/gitleaks.json \
+            --exit-code 1 2>&1 | tee reports/gitleaks.log
+          GL_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          if [ "$GL_CODE" -eq 0 ]; then
+            echo "{\"status\":\"PASS\",\"duration\":\"${DUR}s\",\"notes\":\"0 secrets detected.\"}" > reports/gitleaks_status.json
+          elif [ -f reports/gitleaks.json ]; then
+            echo "{\"status\":\"FAIL\",\"duration\":\"${DUR}s\",\"notes\":\"Gitleaks detected potential secrets (exit ${GL_CODE}).\"}" > reports/gitleaks_status.json
+          else
+            echo "{\"status\":\"BLOCKED\",\"duration\":\"${DUR}s\",\"notes\":\"Gitleaks did not produce report (exit ${GL_CODE}).\"}" > reports/gitleaks_status.json
+          fi
+
+      - name: Run Trivy filesystem vulnerability & license scan
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          set +e
+          trivy fs \
+            --scanners vuln,misconfig,license \
+            --format json \
+            --output reports/trivy_fs.json \
+            . 2>&1 | tee reports/trivy.log
+          TV_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          if [ -f reports/trivy_fs.json ]; then
+            echo "{\"status\":\"EXECUTED\",\"exit_code\":${TV_CODE},\"duration\":\"${DUR}s\"}" > reports/trivy_status.json
+          else
+            echo "{\"status\":\"BLOCKED\",\"exit_code\":${TV_CODE},\"duration\":\"${DUR}s\",\"notes\":\"Trivy did not emit trivy_fs.json (exit ${TV_CODE}).\"}" > reports/trivy_status.json
+          fi
+
+      - name: Upload dependency & secret scan artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-secret-reports
+          path: |
+            reports/gitleaks.json
+            reports/gitleaks.log
+            reports/gitleaks_status.json
+            reports/trivy_fs.json
+            reports/trivy.log
+            reports/trivy_status.json
+
+  functional_and_ui_tests:
+    name: Phase 5 & 6 - Functional, UI/UX & Accessibility Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Prepare report directory
+        run: mkdir -p reports
+
+      - name: Run Flutter automated tests (machine JSON + coverage)
+        shell: bash
+        run: |
+          set +e
+          flutter test --no-pub --coverage --machine > reports/flutter_test_machine.ndjson 2> reports/flutter_test.stderr.log
+          TEST_CODE=${PIPESTATUS[0]}
+          set -e
+          echo "test_exit_code=$TEST_CODE" > reports/flutter_test_meta.env
+
+      - name: Record Firebase E2E gate status
+        shell: bash
+        run: |
+          cat << 'EOF' > reports/e2e_status.json
+          {
+            "name": "Live Firebase Auth, Firestore & Cloud Functions E2E",
+            "status": "BLOCKED",
+            "duration": "0.00s",
+            "notes": "Live Firebase E2E requires configured Firebase Emulator Suite or non-production test credentials in GitHub Secrets; automated unit/widget suites remain honest and do not fake live Firebase passes."
+          }
+          EOF
+
+      - name: Upload Flutter test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-test-reports
+          path: |
+            reports/flutter_test_machine.ndjson
+            reports/flutter_test.stderr.log
+            reports/flutter_test_meta.env
+            reports/e2e_status.json
+            coverage/
+
+  build_web_and_android:
+    name: Phase 6 - Production Web & Android Build Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Prepare report & staging dirs
+        run: mkdir -p reports
+
+      - name: Build Flutter Web (Release)
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          set +e
+          flutter build web --release --no-pub 2>&1 | tee reports/web_build.log
+          WEB_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          echo "WEB_CODE=$WEB_CODE" > reports/build_codes.env
+          echo "WEB_DUR=${DUR}s" >> reports/build_codes.env
+
+      - name: Decode gitignored google-services.json if provided via Secret
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        shell: bash
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            echo "HAS_GOOGLE_SERVICES=true" >> reports/build_codes.env
+          elif [ -f android/app/google-services.json ]; then
+            echo "HAS_GOOGLE_SERVICES=true" >> reports/build_codes.env
+          else
+            echo "HAS_GOOGLE_SERVICES=false" >> reports/build_codes.env
+          fi
+
+      - name: Build Android APK (Debug Verification)
+        shell: bash
+        run: |
+          source reports/build_codes.env
+          if [ "$HAS_GOOGLE_SERVICES" != "true" ]; then
+            echo "AND_CODE=BLOCKED" >> reports/build_codes.env
+            echo "AND_DUR=0s" >> reports/build_codes.env
+            echo "Android build blocked: android/app/google-services.json is gitignored and GOOGLE_SERVICES_JSON_BASE64 secret is not configured." > reports/android_build.log
+            exit 0
+          fi
+          START_TS=$(date +%s)
+          set +e
+          flutter build apk --debug --no-pub 2>&1 | tee reports/android_build.log
+          AND_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          echo "AND_CODE=$AND_CODE" >> reports/build_codes.env
+          echo "AND_DUR=${DUR}s" >> reports/build_codes.env
+
+      - name: Emit build_status.json
+        shell: bash
+        run: |
+          source reports/build_codes.env
+          if [ "$WEB_CODE" -eq 0 ]; then
+            WEB_STATUS="PASS"
+            WEB_NOTE="Release web bundle compiled cleanly to build/web."
+          else
+            WEB_STATUS="FAIL"
+            WEB_NOTE="Web build failed with exit code $WEB_CODE (see web_build.log)."
+          fi
+
+          if [ "$AND_CODE" = "BLOCKED" ]; then
+            AND_STATUS="BLOCKED"
+            AND_NOTE="Android build BLOCKED: configure GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ "$AND_CODE" -eq 0 ]; then
+            AND_STATUS="PASS"
+            AND_NOTE="Android debug APK compiled cleanly."
+          else
+            AND_STATUS="FAIL"
+            AND_NOTE="Android build failed with exit code $AND_CODE (see android_build.log)."
+          fi
+
+          cat << EOF > reports/build_status.json
+          {
+            "web": {
+              "status": "${WEB_STATUS}",
+              "duration": "${WEB_DUR}",
+              "notes": "${WEB_NOTE}"
+            },
+            "android": {
+              "status": "${AND_STATUS}",
+              "duration": "${AND_DUR}",
+              "notes": "${AND_NOTE}"
+            }
+          }
+          EOF
+
+      - name: Upload build logs & status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            reports/web_build.log
+            reports/android_build.log
+            reports/build_status.json
+
+      - name: Upload compiled web bundle
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartqueue-web-dist
+          path: build/web
+
+  dast_zap_baseline:
+    name: Phase 3 - OWASP ZAP DAST (Staging Only)
+    runs-on: ubuntu-latest
+    needs: [build_web_and_android]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare report directory
+        run: mkdir -p reports
+
+      - name: Determine safe staging URL (never scan production)
+        id: staging
+        env:
+          INPUT_URL: ${{ inputs.staging_url }}
+          VAR_URL: ${{ vars.STAGING_URL }}
+        shell: bash
+        run: |
+          TARGET="${INPUT_URL:-$VAR_URL}"
+          TARGET="${TARGET## }"
+          TARGET="${TARGET%% }"
+
+          if [ -z "$TARGET" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo '{"status":"BLOCKED","duration":"0.00s","notes":"DAST BLOCKED: No separate staging URL configured (set vars.STAGING_URL or workflow_dispatch staging_url). Production systems are never scanned."}' > reports/dast_status.json
+            exit 0
+          fi
+
+          # Explicitly block production Firebase Hosting domains from automated DAST.
+          if echo "$TARGET" | grep -qiE "smart-queue-64d5f\.(web\.app|firebaseapp\.com)"; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo '{"status":"BLOCKED","duration":"0.00s","notes":"DAST BLOCKED: Target URL resolves to production Firebase Hosting. Only isolated non-production staging URLs are permitted."}' > reports/dast_status.json
+            exit 0
+          fi
+
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "target_url=$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Run OWASP ZAP Baseline against staging URL
+        if: steps.staging.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          mkdir -p zap-wrk
+          chmod 777 zap-wrk
+          set +e
+          docker run --rm \
+            -v "$(pwd)/zap-wrk:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t "${{ steps.staging.outputs.target_url }}" \
+            -J zap_report.json \
+            -r zap_report.html \
+            -I 2>&1 | tee reports/zap.log
+          ZAP_CODE=${PIPESTATUS[0]}
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+
+          cp zap-wrk/zap_report.json reports/zap_report.json 2>/dev/null || true
+          cp zap-wrk/zap_report.html reports/zap_report.html 2>/dev/null || true
+
+          if [ -f reports/zap_report.json ]; then
+            echo "{\"status\":\"EXECUTED\",\"exit_code\":${ZAP_CODE},\"duration\":\"${DUR}s\",\"notes\":\"OWASP ZAP Baseline scanned staging URL.\"}" > reports/dast_status.json
+          else
+            echo "{\"status\":\"BLOCKED\",\"exit_code\":${ZAP_CODE},\"duration\":\"${DUR}s\",\"notes\":\"OWASP ZAP failed to produce zap_report.json (exit ${ZAP_CODE}).\"}" > reports/dast_status.json
+          fi
+
+      - name: Upload DAST artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-reports
+          path: reports/
+
+  generate_excel_report:
+    name: Phase 7 & 8 - Generate 15-Sheet Excel & Summary Reports
+    runs-on: ubuntu-latest
+    needs:
+      - sast
+      - dependency_scan
+      - functional_and_ui_tests
+      - build_web_and_android
+      - dast_zap_baseline
+    if: always()
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all job artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded_reports
+
+      - name: Collect artifacts into unified reports directory
+        shell: bash
+        run: |
+          mkdir -p reports/final
+          find downloaded_reports -type f -exec cp -n {} reports/ \; || true
+
+      - name: Setup Python & openpyxl
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scripts/ci/requirements.txt
+
+      - name: Generate Excel Test Report (.xlsx)
+        env:
+          WAIVER: ${{ inputs.high_severity_waiver }}
+        shell: bash
+        run: |
+          WAIVER_FLAG=""
+          if [ -n "$WAIVER" ]; then
+            WAIVER_FLAG="--allow-high-waiver"
+          fi
+          python scripts/ci/generate_test_report.py \
+            --reports-dir reports \
+            --repo-root . \
+            --output "reports/final/SmartQueue_TestReport_${GITHUB_RUN_ID}.xlsx" \
+            --summary-json "reports/final/summary.json" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --commit-sha "${GITHUB_SHA}" \
+            --branch "${GITHUB_REF_NAME}" \
+            --total-duration "CI Run #${GITHUB_RUN_NUMBER}" \
+            $WAIVER_FLAG
+
+      - name: Write GitHub Step Summary
+        shell: bash
+        run: |
+          python - << 'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          s = json.load(open("reports/final/summary.json"))
+          sec = s["security"]
+          print("## SmartQueue Enterprise CI/CD & Security Summary\n")
+          print(f"- **Quality Gate:** `{s['quality_gate']}`")
+          print(f"- **Run ID:** `{s['run_id']}` | **Branch:** `{s['branch']}` | **Commit:** `{s['commit_sha'][:10]}`")
+          print(f"- **Checks:** Total={s['total_cases']} | PASS={s['passed']} | FAIL={s['failed']} | SKIP={s['skipped']} | BLOCKED={s['blocked']} ({s['pass_percentage']}% executed pass rate)")
+          print("\n### Security & Tool Gates\n")
+          print(f"| Gate | Status | Findings Summary |")
+          print(f"|---|---|---|")
+          print(f"| SAST (Semgrep + Analyze) | `{sec['sast_status']}` | Critical={sec['critical']}, High={sec['high']}, Medium={sec['medium']}, Low={sec['low']} |")
+          print(f"| Secrets (Gitleaks) | `{sec['gitleaks_status']}` | Secret alerts={sec['secrets']} |")
+          print(f"| Dependencies (Trivy) | `{sec['trivy_status']}` | See Dependency Testing & Defect Log |")
+          print(f"| DAST (OWASP ZAP) | `{sec['dast_status']}` | Staging-only policy |")
+          if s["quality_gate_reasons"]:
+              print("\n### Gate Notes\n")
+              for r in s["quality_gate_reasons"]:
+                  print(f"- {r}")
+          PY
+
+      - name: Upload Excel & Consolidated CI Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartqueue-ci-reports-${{ github.run_id }}
+          path: |
+            reports/final/*.xlsx
+            reports/final/summary.json
+            reports/
+
+  quality_gate:
+    name: Phase 9 - Enforce Pipeline Quality Gates
+    runs-on: ubuntu-latest
+    needs: [generate_excel_report]
+    if: always()
+    steps:
+      - name: Download consolidated report summary
+        uses: actions/download-artifact@v4
+        with:
+          name: smartqueue-ci-reports-${{ github.run_id }}
+          path: gate_artifacts
+
+      - name: Evaluate strict quality gate verdict
+        shell: bash
+        run: |
+          python3 - << 'PY'
+          import json, pathlib, sys
+          summary_path = pathlib.Path("gate_artifacts/final/summary.json")
+          if not summary_path.exists():
+              print("FAIL: Quality gate summary.json missing.")
+              sys.exit(1)
+          s = json.loads(summary_path.read_text())
+          verdict = s.get("quality_gate", "FAIL")
+          print("Quality Gate Verdict:", verdict)
+          for reason in s.get("quality_gate_reasons", []):
+              print(" -", reason)
+          if verdict == "FAIL":
+              sys.exit(1)
+          # Note: When DAST staging URL is unconfigured, verdict is BLOCKED (logged honestly, not forced PASS).
+          print("No FAIL gates triggered. Review BLOCKED items if staging DAST/device testing is required.")
+          PY

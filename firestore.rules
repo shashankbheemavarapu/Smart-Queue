@@ -24,14 +24,20 @@ service cloud.firestore {
       allow read: if isSignedIn();
 
       allow create: if isSignedIn()
+        && request.resource.data.placeId == placeId
         && request.resource.data.lastIssuedNumber == 1
         && request.resource.data.nowServingNumber == 0
-        && request.resource.data.waitingCount == 1;
+        && request.resource.data.waitingCount == 1
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isSignedIn()
+        && resource.data.lastIssuedNumber is int
+        && resource.data.waitingCount is int
+        && resource.data.nowServingNumber is int
         && request.resource.data.lastIssuedNumber == resource.data.lastIssuedNumber + 1
         && request.resource.data.waitingCount == resource.data.waitingCount + 1
         && request.resource.data.nowServingNumber == resource.data.nowServingNumber
+        && request.resource.data.updatedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['lastIssuedNumber', 'waitingCount', 'updatedAt']);
 
@@ -50,7 +56,11 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.placeId is string
+        && request.resource.data.placeId.size() > 0
         && request.resource.data.positionNumber is int
+        && request.resource.data.positionNumber >= 1
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.createdAt == request.time
         && getAfter(/databases/$(database)/documents/queues/$(request.resource.data.placeId)).data.lastIssuedNumber
              == request.resource.data.positionNumber;
 
@@ -84,7 +94,32 @@ service cloud.firestore {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
 
       allow create: if isSignedIn()
-        && request.resource.data.userId == request.auth.uid;
+        && request.resource.data.keys().hasAll([
+             'userId', 'placeId', 'placeName', 'bookingType',
+             'tierOrTable', 'bookingDate', 'timeSlot', 'partySize',
+             'tokenNumber', 'status', 'amount', 'createdAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'userId', 'placeId', 'placeName', 'bookingType',
+             'tierOrTable', 'bookingDate', 'timeSlot', 'partySize',
+             'tokenNumber', 'status', 'amount', 'createdAt'
+           ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.placeId is string
+        && request.resource.data.placeId.size() > 0
+        && request.resource.data.placeName is string
+        && request.resource.data.bookingType in ['temple_darshan', 'restaurant_table']
+        && request.resource.data.tierOrTable is string
+        && request.resource.data.bookingDate is timestamp
+        && request.resource.data.timeSlot is string
+        && request.resource.data.timeSlot.size() > 0
+        && request.resource.data.partySize is int
+        && request.resource.data.partySize >= 1
+        && request.resource.data.tokenNumber is string
+        && request.resource.data.status == 'confirmed'
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 0
+        && request.resource.data.createdAt == request.time;
 
       allow update: if isSignedIn()
         && resource.data.userId == request.auth.uid

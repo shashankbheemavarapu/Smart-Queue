@@ -153,6 +153,15 @@ class BookingRepository {
       bookingDate: bookingDate,
       timeSlot: timeSlot,
     );
+    if (partySize < 1) {
+      throw const BookingException('Party size must be at least 1.');
+    }
+    if (amount < 0) {
+      throw const BookingException('Booking amount cannot be negative.');
+    }
+    if (bookingType != 'temple_darshan' && bookingType != 'restaurant_table') {
+      throw BookingException('Unsupported booking type: $bookingType');
+    }
 
     final safePlaceId = QueueRepository.docIdFor(placeId);
 
@@ -222,9 +231,16 @@ class BookingRepository {
             });
           } else {
             final data = queueSnap.data() ?? <String, dynamic>{};
-            final prevIssued = (data['lastIssuedNumber'] as num?)?.toInt() ?? 0;
-            final prevWaiting = (data['waitingCount'] as num?)?.toInt() ?? 0;
-            nowServing = (data['nowServingNumber'] as num?)?.toInt() ?? 0;
+            if (data['lastIssuedNumber'] is! num ||
+                data['waitingCount'] is! num ||
+                data['nowServingNumber'] is! num) {
+              throw const BookingException(
+                'Queue document is missing required counter fields.',
+              );
+            }
+            final prevIssued = (data['lastIssuedNumber'] as num).toInt();
+            final prevWaiting = (data['waitingCount'] as num).toInt();
+            nowServing = (data['nowServingNumber'] as num).toInt();
             avgMinutes = (data['avgServiceMinutes'] as num?)?.toInt() ?? 5;
             newIssued = prevIssued + 1;
             newWaiting = prevWaiting + 1;

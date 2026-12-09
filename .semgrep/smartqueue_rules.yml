@@ -1,0 +1,98 @@
+rules:
+  - id: smartqueue-firestore-open-allow-all
+    patterns:
+      - pattern-regex: allow\s+(read\s*,\s*write|read|write|create|update|delete)\s*:\s*if\s+true\b
+    message: >
+      Overly permissive Firestore security rule detected (`if true`).
+      Enforce authenticated owner checks (`request.auth != null`).
+    languages:
+      - generic
+    paths:
+      include:
+        - "*.rules"
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-284: Improper Access Control"
+      owasp: "A01:2021 - Broken Access Control"
+
+  - id: smartqueue-hardcoded-credential
+    pattern-regex: (?i)\b(password|passwd|secret_key|client_secret|service_account|private_key|auth_token|bearer_token)\s*[:=]\s*['"][^'"\s]{6,}['"]
+    message: >
+      Potential hardcoded credential or secret detected. Move sensitive
+      credentials to environment defines or GitHub Secrets.
+    languages:
+      - dart
+      - javascript
+      - yaml
+    paths:
+      exclude:
+        - "test/**"
+        - ".semgrep/**"
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+
+  - id: smartqueue-insecure-http-endpoint
+    pattern-regex: ['"]http://(?!localhost\b|127\.0\.0\.1\b|schemas\.android\.com|www\.w3\.org|purl\.org)[a-zA-Z0-9.-]+
+    message: >
+      Unencrypted HTTP endpoint detected. Use HTTPS for external API, tile, or
+      service calls to prevent MitM interception.
+    languages:
+      - dart
+      - javascript
+    paths:
+      exclude:
+        - "test/**"
+        - ".semgrep/**"
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-319: Cleartext Transmission of Sensitive Information"
+      owasp: "A02:2021 - Cryptographic Failures"
+
+  - id: smartqueue-shell-execution-risk
+    pattern-regex: runInShell\s*:\s*true
+    message: >
+      Avoid `runInShell: true` with external input to prevent command injection.
+    languages:
+      - dart
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command"
+      owasp: "A03:2021 - Injection"
+
+  - id: smartqueue-sensitive-debug-logging
+    pattern-regex: (debugPrint|print|console\.log)\s*\([^)]*(password|idToken|accessToken|secret|privateKey)
+    message: >
+      Avoid logging sensitive authentication tokens, passwords, or secrets.
+    languages:
+      - dart
+      - javascript
+    paths:
+      exclude:
+        - "test/**"
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-532: Insertion of Sensitive Information into Log File"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+
+  - id: smartqueue-android-cleartext-traffic
+    pattern-regex: android:usesCleartextTraffic\s*=\s*["']true["']
+    message: >
+      Android cleartext HTTP traffic is enabled (`usesCleartextTraffic="true"`).
+      Disable cleartext traffic in production manifests.
+    languages:
+      - xml
+    paths:
+      include:
+        - "android/**"
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-319: Cleartext Transmission of Sensitive Information"
+      owasp: "A02:2021 - Cryptographic Failures"
