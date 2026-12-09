@@ -1,0 +1,13 @@
+{
+    "venvPath": "D:/Antigravity/smart_queue/backend",
+    "venv": "venv",
+    "pythonVersion": "3.12",
+    "typeCheckingMode": "basic",
+    "reportMissingImports": false,
+    "reportMissingModuleSource": false,
+    "reportUnusedImport": false,
+    "extraPaths": [
+        "D:/Antigravity/smart_queue/backend",
+        "D:/Antigravity/smart_queue/backend/venv/Lib/site-packages"
+    ]
+}
