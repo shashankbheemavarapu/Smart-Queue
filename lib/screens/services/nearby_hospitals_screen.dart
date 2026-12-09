@@ -61,6 +61,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
 
   @override
   void dispose() {
+    _placesService.dispose();
     _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController.dispose();
@@ -129,7 +130,13 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _errorMessage = 'Failed to load: $e');
+      if (mounted) {
+        setState(() {
+          _errorMessage = e is OsmPlacesException
+              ? e.message
+              : 'Could not load nearby hospitals. Please tap Retry.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoadingHospitals = false);
     }
@@ -697,7 +704,13 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   style: TextStyle(color: context.colors.textSecondary)),
               const SizedBox(height: 24),
               ElevatedButton(
-                onPressed: _determinePosition,
+                onPressed: () {
+                  if (_currentPosition == null) {
+                    _determinePosition();
+                  } else {
+                    _fetchHospitals();
+                  }
+                },
                 style: ElevatedButton.styleFrom(
                     backgroundColor: context.colors.primary,
                     foregroundColor: Colors.white,

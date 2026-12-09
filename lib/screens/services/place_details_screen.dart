@@ -21,6 +21,7 @@ class PlaceDetailsScreen extends StatefulWidget {
 }
 
 class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
+  final OsmPlacesService _placesService = OsmPlacesService();
   PlaceDetails? _details;
   DistanceInfo? _distance;
   bool _isLoading = true;
@@ -32,10 +33,15 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
     _fetchDetails();
   }
 
+  @override
+  void dispose() {
+    _placesService.dispose();
+    super.dispose();
+  }
+
   Future<void> _fetchDetails() async {
     try {
-      final svc = OsmPlacesService();
-      final details = await svc.getPlaceDetails(widget.place);
+      final details = await _placesService.getPlaceDetails(widget.place);
       if (!mounted) return;
       setState(() => _details = details);
 

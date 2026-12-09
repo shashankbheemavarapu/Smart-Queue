@@ -111,7 +111,9 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
       if (mounted) {
         setState(() {
           _isLoadingHospitals = false;
-          _hospitalError = 'Unable to load nearby places: $e';
+          _hospitalError = e is OsmPlacesException
+              ? e.message
+              : 'Unable to load nearby hospitals right now.';
         });
       }
     }
@@ -158,6 +160,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
 
   @override
   void dispose() {
+    _placesService.dispose();
     _bannerTimer?.cancel();
     _bannerController.dispose();
     _searchFocusNode.dispose();

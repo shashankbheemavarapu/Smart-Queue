@@ -130,7 +130,9 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Error searching: $e';
+          _errorMessage = e is OsmPlacesException
+              ? e.message
+              : 'Unable to reach map servers. Check your connection and tap Retry.';
         });
       }
     }
@@ -665,11 +667,32 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
 
     if (_errorMessage != null) {
       return Center(
-        child: Text(
-          _errorMessage!,
-          style: GoogleFonts.inter(
-            color: const Color(0xFF64748B),
-            fontSize: 15,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.cloud_off_rounded,
+                size: 48,
+                color: context.colors.error,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  color: context.colors.textSecondary,
+                  fontSize: 15,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: () => _performSearch(_searchController.text),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+              ),
+            ],
           ),
         ),
       );

@@ -41,6 +41,7 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
 
   @override
   void dispose() {
+    _placesService.dispose();
     _carouselTimer?.cancel();
     _carouselController.dispose();
     super.dispose();

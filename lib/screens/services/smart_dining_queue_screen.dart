@@ -39,6 +39,7 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
 
   @override
   void dispose() {
+    _placesService.dispose();
     _carouselTimer?.cancel();
     _carouselController.dispose();
     super.dispose();

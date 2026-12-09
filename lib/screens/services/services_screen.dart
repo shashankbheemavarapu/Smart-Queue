@@ -82,7 +82,9 @@ class _ServicesScreenState extends State<ServicesScreen> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Error fetching services: $e';
+          _errorMessage = e is OsmPlacesException
+              ? e.message
+              : 'Could not load nearby services. Check your connection and tap Retry.';
         });
       }
     }
@@ -345,11 +347,32 @@ class _ServicesScreenState extends State<ServicesScreen> {
 
     if (_errorMessage != null) {
       return Center(
-        child: Text(
-          _errorMessage!,
-          style: GoogleFonts.inter(
-            color: const Color(0xFF64748B),
-            fontSize: 15,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.cloud_off_rounded,
+                size: 48,
+                color: context.colors.error,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  color: context.colors.textSecondary,
+                  fontSize: 15,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _fetchServices,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+              ),
+            ],
           ),
         ),
       );
