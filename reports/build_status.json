@@ -1,0 +1,12 @@
+﻿{
+    "android":  {
+                    "duration":  "0.00s",
+                    "status":  "BLOCKED",
+                    "notes":  "Android APK build not executed in local Windows verification pass (handled by GitHub Actions when GOOGLE_SERVICES_JSON_BASE64 is configured)."
+                },
+    "web":  {
+                "duration":  "77.82s",
+                "status":  "PASS",
+                "notes":  "Flutter web release build succeeded (build/web)."
+            }
+}

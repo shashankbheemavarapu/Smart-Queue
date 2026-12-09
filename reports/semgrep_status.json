@@ -1,0 +1,1 @@
+﻿{"status":"BLOCKED","duration":"0.00s","notes":"Semgrep CLI not installed locally on Windows; runs automatically in GitHub Actions sast job."}

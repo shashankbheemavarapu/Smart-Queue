@@ -1,0 +1,29 @@
+{
+  "run_id": "local-verification",
+  "commit_sha": "36de7889651178a24559b60e0def006012be916f",
+  "branch": "main",
+  "timestamp": "2026-12-09 17:43:18 UTC",
+  "total_duration": "Local Verification Pass",
+  "total_cases": 43,
+  "passed": 35,
+  "failed": 1,
+  "skipped": 0,
+  "blocked": 7,
+  "pass_percentage": 97.22,
+  "security": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "secrets": 0,
+    "sast_status": "BLOCKED",
+    "trivy_status": "BLOCKED",
+    "gitleaks_status": "BLOCKED",
+    "dast_status": "BLOCKED"
+  },
+  "quality_gate": "BLOCKED",
+  "quality_gate_reasons": [
+    "One or more security gates (e.g. DAST staging URL or scanner CLI) are BLOCKED / NOT RUN."
+  ],
+  "defect_count": 1
+}

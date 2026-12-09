@@ -1,0 +1,1 @@
+﻿{"status":"BLOCKED","duration":"0.00s","notes":"Gitleaks CLI not installed locally on Windows; runs automatically in GitHub Actions dependency_scan job."}

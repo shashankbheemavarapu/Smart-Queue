@@ -385,6 +385,23 @@ def parse_flutter_analyze(reports_dir: Path, report: ReportData, default_ts: str
                 source="dart format",
             )
         )
+        if not fmt_ok:
+            report.defects.append(
+                DefectRecord(
+                    defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                    category="Code Quality / Formatting",
+                    severity="LOW",
+                    source="dart format",
+                    location="lib/ or test/",
+                    summary="Dart formatting differences detected",
+                    status="OPEN",
+                    details=str(
+                        format_status.get(
+                            "notes", "Run dart format lib test to align formatting."
+                        )
+                    ),
+                )
+            )
 
 
 def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> None:
