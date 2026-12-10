@@ -43,3 +43,17 @@ regexTarget = "line"
 regexes = [
   '''_localRemindersKey\s*=\s*'bus_pass_reminders_v1'''',
 ]
+
+[[allowlists]]
+# Quoted the historical `_localRemindersKey` assignment in remediation markdown committed in 6b4dcd25.
+description = "Narrowly allow quoted non-secret SharedPreferences identifier in historical commit 6b4dcd25 documentation"
+condition = "AND"
+rules = ["generic-api-key"]
+commits = ["6b4dcd25b96592b7698ea7660cbd728dddf458ca"]
+paths = [
+  '''^SMARTQUEUE_PHASE9_REMEDIATION_REPORT\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''_localRemindersKey\s*=\s*'bus_pass_reminders_v1'''',
+]

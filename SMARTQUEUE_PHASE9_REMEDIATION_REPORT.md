@@ -14,7 +14,7 @@
 - **Rule ID:** `generic-api-key`
 - **File & Line:** `lib/screens/services/bus_pass_screen.dart:34`
 - **Commit:** `d203733458d14dde15cb9a2b35c53fb52a8a78c6`
-- **Root Cause:** The private constant `static const String _localRemindersKey = 'bus_pass_reminders_v1';` matched Gitleaks' built-in `generic-api-key` pattern because the identifier name ended with `Key` alongside a 21-character underscored string literal. Inspection verified `'bus_pass_reminders_v1'` is a non-sensitive `SharedPreferences` storage key identifier, not an API key, password, or token.
+- **Root Cause:** The private `SharedPreferences` identifier `_localRemindersKey` (assigned the storage slot string `'bus_pass_reminders_v1'`) matched Gitleaks' built-in `generic-api-key` pattern because the identifier name ended with `Key` alongside a 21-character underscored string literal. Inspection verified `'bus_pass_reminders_v1'` is a non-sensitive `SharedPreferences` storage key identifier, not an API key, password, or token.
 
 ### Finding 2 – Critical Vulnerability Count (`critical=1`) Double-Counting Bug
 - **Affected Script:** `scripts/ci/generate_test_report.py` (`parse_gitleaks`)
@@ -50,7 +50,7 @@
 
 ### Committed in `546dfc36da145f638b260baa8bc8673d64b91ebc`
 1. `lib/screens/services/bus_pass_screen.dart`: Renamed `_localRemindersKey` to `_localRemindersPrefsSlot` (preserving the stored key string `'bus_pass_reminders_v1'` for existing users).
-2. `.gitleaks.toml`: Added a strict `condition = "AND"` allowlist entry pinned simultaneously to historical commit `d203733458d14dde15cb9a2b35c53fb52a8a78c6`, rule `generic-api-key`, path `^lib/screens/services/bus_pass_screen\.dart$`, and exact line pattern `_localRemindersKey\s*=\s*'bus_pass_reminders_v1'`. Full-history scanning remains active.
+2. `.gitleaks.toml`: Added strict `condition = "AND"` allowlist entries pinned simultaneously to historical commits (`d203733458d14dde15cb9a2b35c53fb52a8a78c6` / `6b4dcd25b96592b7698ea7660cbd728dddf458ca`), rule `generic-api-key`, exact paths (`^lib/screens/services/bus_pass_screen\.dart$` / `^SMARTQUEUE_PHASE9_REMEDIATION_REPORT\.md$`), and the exact quoted identifier assignment line. Full-history scanning remains active.
 3. `scripts/ci/generate_test_report.py`:
    - Added `_read_json_strict` and schema validation so malformed or missing mandatory security reports (`semgrep.json`, `gitleaks.json`, `trivy_fs.json`, `flutter_analyze.txt`) fail Phase 9 cleanly rather than silently passing.
    - Deduplicated Gitleaks hits and stopped double-counting secrets into `critical`.
