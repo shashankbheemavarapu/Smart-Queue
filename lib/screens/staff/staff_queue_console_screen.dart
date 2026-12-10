@@ -348,33 +348,37 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                         : Theme.of(context).dividerColor,
                   ),
                 ),
-                child: ListTile(
-                  title: Text(
-                    q.placeName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: colors.textPrimary,
-                    ),
-                  ),
-                  subtitle: Text(
-                    'Serving ${q.nowServingToken} • ${q.waitingCount} waiting',
-                    style: TextStyle(color: colors.textSecondary, fontSize: 12),
-                  ),
-                  trailing: Chip(
-                    label: Text(
-                      q.queueStatus.toUpperCase(),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                  child: ListTile(
+                    title: Text(
+                      q.placeName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: statusColor,
+                        fontWeight: FontWeight.w700,
+                        color: colors.textPrimary,
                       ),
                     ),
-                    backgroundColor: statusColor.withValues(alpha: 0.12),
-                    side: BorderSide.none,
+                    subtitle: Text(
+                      'Serving ${q.nowServingToken} • ${q.waitingCount} waiting',
+                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                    ),
+                    trailing: Chip(
+                      label: Text(
+                        q.queueStatus.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: statusColor,
+                        ),
+                      ),
+                      backgroundColor: statusColor.withValues(alpha: 0.12),
+                      side: BorderSide.none,
+                    ),
+                    onTap: () => setState(() => _selectedPlaceId = q.placeId),
                   ),
-                  onTap: () => setState(() => _selectedPlaceId = q.placeId),
                 ),
               );
             }),

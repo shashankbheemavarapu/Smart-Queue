@@ -35,6 +35,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.41.6"
           cache: true
 
       - name: Install Dart dependencies
@@ -280,6 +281,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.41.6"
           cache: true
 
       - name: Install dependencies
@@ -361,6 +363,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.41.6"
           cache: true
 
       - name: Install dependencies
@@ -568,12 +571,13 @@ jobs:
       - name: Download all job artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: "*-reports"
           path: downloaded_reports
 
       - name: Collect artifacts into unified reports directory
         shell: bash
         run: |
-          mkdir -p ci_reports reports/final
+          mkdir -p ci_reports/final
           find downloaded_reports -type f -exec cp -f {} ci_reports/ \; || true
 
       - name: Setup Python & openpyxl
@@ -594,8 +598,8 @@ jobs:
           python scripts/ci/generate_test_report.py \
             --reports-dir ci_reports \
             --repo-root . \
-            --output "reports/final/SmartQueue_TestReport_${GITHUB_RUN_ID}.xlsx" \
-            --summary-json "reports/final/summary.json" \
+            --output "ci_reports/final/SmartQueue_TestReport_${GITHUB_RUN_ID}.xlsx" \
+            --summary-json "ci_reports/final/summary.json" \
             --run-id "${GITHUB_RUN_ID}" \
             --commit-sha "${GITHUB_SHA}" \
             --branch "${GITHUB_REF_NAME}" \
@@ -607,7 +611,7 @@ jobs:
         run: |
           python - << 'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
-          s = json.load(open("reports/final/summary.json"))
+          s = json.load(open("ci_reports/final/summary.json"))
           sec = s["security"]
           print("## SmartQueue Enterprise CI/CD & Security Summary\n")
           print(f"- **Quality Gate:** `{s['quality_gate']}`")
@@ -631,10 +635,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: smartqueue-ci-reports-${{ github.run_id }}
-          path: |
-            reports/final/*.xlsx
-            reports/final/summary.json
-            ci_reports/
+          path: ci_reports/
 
   quality_gate:
     name: Phase 9 - Enforce Pipeline Quality Gates

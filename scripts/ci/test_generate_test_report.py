@@ -203,6 +203,21 @@ class TestGenerateTestReport(unittest.TestCase):
             self.assertEqual(report.security.trivy_status, "FAIL")
             self.assertEqual(report.quality_gate_status, "FAIL")
 
+    def test_failed_test_suite_load_is_recorded_and_fails_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = Path(tmp)
+            self._write_clean_base_reports(reports_dir)
+            ndjson_lines = [
+                json.dumps({"type": "suite", "suite": {"id": 0, "path": "test/broken_suite_test.dart"}}),
+                json.dumps({"type": "testStart", "time": 100, "test": {"id": 1, "name": "loading test/broken_suite_test.dart", "suiteID": 0}}),
+                json.dumps({"type": "error", "testID": 1, "error": "Compilation failed"}),
+                json.dumps({"type": "testDone", "time": 200, "testID": 1, "result": "error", "skipped": False, "hidden": False}),
+            ]
+            (reports_dir / "flutter_test_machine.ndjson").write_text("\n".join(ndjson_lines), encoding="utf-8")
+            report = self._run_parsers(reports_dir)
+            self.assertEqual(report.flutter_test_failures, 1)
+            self.assertEqual(report.quality_gate_status, "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

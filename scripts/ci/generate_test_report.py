@@ -251,13 +251,13 @@ def parse_flutter_machine_tests(
                 continue
             info = tests[tid]
             name = info["name"]
-            if name.startswith("loading "):
+            raw_result = str(event.get("result", "")).lower()
+            if name.startswith("loading ") and raw_result == "success":
                 continue
 
             counter += 1
             suite_path = suites.get(info.get("suiteID"), "")
             sheet = _classify_flutter_test(suite_path, name)
-            raw_result = str(event.get("result", "")).lower()
             skipped = bool(event.get("skipped", False))
 
             if skipped:
