@@ -1,24 +1,35 @@
+import 'package:flutter/foundation.dart';
+
 class ApiConfig {
   static const String defaultOverpassUrl =
       'https://overpass-api.de/api/interpreter';
 
   /// Primary Overpass endpoint, overrideable via:
-  /// `--dart-define=OVERPASS_URL=https://overpass.kumi.systems/api/interpreter`
+  /// `--dart-define=OVERPASS_URL=https://overpass.private.coffee/api/interpreter`
   static const String overpassUrl = String.fromEnvironment(
     'OVERPASS_URL',
     defaultValue: defaultOverpassUrl,
   );
 
-  static const List<String> _secondaryOverpassUrls = [
-    'https://overpass.kumi.systems/api/interpreter',
+  static const List<String> _webOverpassMirrors = [
+    'https://overpass.private.coffee/api/interpreter',
+  ];
+
+  static const List<String> _nativeOverpassMirrors = [
+    'https://overpass.openstreetmap.fr/api/interpreter',
     'https://overpass.private.coffee/api/interpreter',
   ];
 
   /// Ordered Overpass endpoints with configurable primary server first,
-  /// followed by deduplicated public fallback mirrors.
+  /// followed by deduplicated platform-compatible public fallback mirrors.
   static List<String> get overpassEndpoints {
-    final endpoints = <String>[overpassUrl.trim()];
-    for (final mirror in _secondaryOverpassUrls) {
+    final endpoints = <String>[];
+    final primary = overpassUrl.trim();
+    if (primary.isNotEmpty) {
+      endpoints.add(primary);
+    }
+    final mirrors = kIsWeb ? _webOverpassMirrors : _nativeOverpassMirrors;
+    for (final mirror in mirrors) {
       if (!endpoints.contains(mirror)) {
         endpoints.add(mirror);
       }
@@ -26,6 +37,7 @@ class ApiConfig {
     return List.unmodifiable(endpoints);
   }
 
+  static const String photonSearchUrl = 'https://photon.komoot.io/api/';
   static const String nominatimSearchUrl =
       'https://nominatim.openstreetmap.org/search';
   static const String nominatimReverseUrl =

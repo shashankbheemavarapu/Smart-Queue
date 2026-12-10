@@ -34,14 +34,25 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
 
   bool _isLoadingLocation = true;
   bool _isLoadingHospitals = false;
+  bool _isFromCache = false;
+  DateTime? _cachedAt;
+  int _tileErrorCount = 0;
+  int _tileLayerVersion = 0;
   String? _errorMessage;
   bool _showMap = true;
 
   _FilterType _activeFilter = 'Nearest';
-  static const List<_FilterType> _filters = ['Nearest', 'Open Now', 'Highest Rated'];
+  static const List<_FilterType> _filters = [
+    'Nearest',
+    'Open Now',
+    'Highest Rated',
+  ];
 
   Timer? _searchDebounce;
   String _latestSearchQuery = '';
+  OsmRequestToken? _activeToken;
+  int _lastLoadDurationMs = 0;
+  bool _isRefreshingLive = false;
 
   late AnimationController _animController;
   late Animation<double> _slideAnim;
@@ -52,15 +63,20 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
   void initState() {
     super.initState();
     _animController = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 500));
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
     _slideAnim = CurvedAnimation(
-        parent: _animController, curve: Curves.easeOutCubic);
+      parent: _animController,
+      curve: Curves.easeOutCubic,
+    );
     _animController.forward();
     _determinePosition();
   }
 
   @override
   void dispose() {
+    _activeToken?.cancel();
     _placesService.dispose();
     _searchDebounce?.cancel();
     _searchController.dispose();
@@ -71,34 +87,29 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
 
   Future<void> _determinePosition() async {
     setState(() => _isLoadingLocation = true);
-    Position pos = Position(
-      latitude: 13.0827,
-      longitude: 80.2707,
-      timestamp: DateTime.now(),
-      accuracy: 10,
-      altitude: 0,
-      heading: 0,
-      speed: 0,
-      speedAccuracy: 0,
-      altitudeAccuracy: 0,
-      headingAccuracy: 0,
+    final sw = Stopwatch()..start();
+    // Instant cache display using last known/default position before GPS settles.
+    final fallbackPos = OsmPlacesService.defaultFallbackPosition();
+    final earlySnap = await _placesService.peekCachedNearby(
+      position: fallbackPos,
+      categoryType: 'Hospitals',
+      radiusInMeters: 50000,
     );
+    if (mounted && earlySnap != null && earlySnap.places.isNotEmpty) {
+      setState(() {
+        _currentPosition = fallbackPos;
+        _isLoadingLocation = false;
+        _allHospitals = earlySnap.places;
+        _isFromCache = true;
+        _isRefreshingLive = true;
+        _cachedAt = earlySnap.cachedAt;
+        _lastLoadDurationMs = earlySnap.cacheLookupMs;
+        _applyFilter();
+      });
+    }
 
-    try {
-      bool enabled = await Geolocator.isLocationServiceEnabled();
-      if (enabled) {
-        LocationPermission perm = await Geolocator.checkPermission();
-        if (perm == LocationPermission.denied) {
-          perm = await Geolocator.requestPermission();
-        }
-        if (perm == LocationPermission.whileInUse ||
-            perm == LocationPermission.always) {
-          pos = await Geolocator.getCurrentPosition(
-            desiredAccuracy: LocationAccuracy.high,
-          ).timeout(const Duration(seconds: 3));
-        }
-      }
-    } catch (_) {}
+    final pos = await _placesService.getCurrentOrFallbackPosition();
+    sw.stop();
 
     if (mounted) {
       setState(() {
@@ -111,10 +122,20 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
     }
   }
 
-  Future<void> _fetchHospitals() async {
+  Future<void> _fetchHospitals({bool forceRefresh = false}) async {
     if (_currentPosition == null) return;
+    _activeToken?.cancel();
+    final token = OsmRequestToken();
+    _activeToken = token;
+    final sw = Stopwatch()..start();
+
+    final hasExistingCache = _allHospitals.isNotEmpty && _isFromCache;
     setState(() {
-      _isLoadingHospitals = true;
+      if (!hasExistingCache) {
+        _isLoadingHospitals = true;
+      } else {
+        _isRefreshingLive = true;
+      }
       _errorMessage = null;
     });
     try {
@@ -122,23 +143,37 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         position: _currentPosition!,
         categoryType: 'Hospitals',
         radiusInMeters: 50000,
+        forceRefresh: forceRefresh,
+        cancelToken: token,
       );
-      if (mounted) {
-        setState(() {
-          _allHospitals = results;
-          _applyFilter();
-        });
-      }
+      if (!mounted || token.isCancelled) return;
+      sw.stop();
+      setState(() {
+        _allHospitals = results;
+        _isFromCache = _placesService.lastResultFromCache;
+        _isRefreshingLive = false;
+        _cachedAt = _placesService.lastCachedAt;
+        _lastLoadDurationMs = sw.elapsedMilliseconds;
+        _applyFilter();
+      });
+    } on OsmPlacesCancelledException {
+      return;
     } catch (e) {
-      if (mounted) {
-        setState(() {
+      if (!mounted || token.isCancelled) return;
+      sw.stop();
+      setState(() {
+        _lastLoadDurationMs = sw.elapsedMilliseconds;
+        _isRefreshingLive = false;
+        if (!hasExistingCache) {
           _errorMessage = e is OsmPlacesException
               ? e.message
               : 'Could not load nearby hospitals. Please tap Retry.';
-        });
-      }
+        }
+      });
     } finally {
-      if (mounted) setState(() => _isLoadingHospitals = false);
+      if (mounted && !token.isCancelled) {
+        setState(() => _isLoadingHospitals = false);
+      }
     }
   }
 
@@ -168,9 +203,11 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
     final q = _searchController.text.toLowerCase();
     if (q.isNotEmpty) {
       temp = temp
-          .where((h) =>
-              h.name.toLowerCase().contains(q) ||
-              h.address.toLowerCase().contains(q))
+          .where(
+            (h) =>
+                h.name.toLowerCase().contains(q) ||
+                h.address.toLowerCase().contains(q),
+          )
           .toList();
     }
     switch (_activeFilter) {
@@ -190,7 +227,8 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
 
   Future<void> _navigateTo(NearbyPlace h) async {
     final url = Uri.parse(
-        'https://www.openstreetmap.org/directions?to=${h.latitude},${h.longitude}');
+      'https://www.openstreetmap.org/directions?to=${h.latitude},${h.longitude}',
+    );
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     }
@@ -210,6 +248,8 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
           _buildHeader(),
           _buildFilterRow(),
           if (_showMap) _buildMapSection(),
+          if (_isFromCache && !_isLoadingHospitals && _errorMessage == null)
+            _buildCachedBanner(),
           Expanded(child: _buildHospitalList()),
         ],
       ),
@@ -243,7 +283,10 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
               // Top row: back + title + map toggle
               Row(
                 children: [
-                  _iconBtn(Icons.arrow_back_ios_new_rounded, () => Navigator.pop(context)),
+                  _iconBtn(
+                    Icons.arrow_back_ios_new_rounded,
+                    () => Navigator.pop(context),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
@@ -262,8 +305,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                           Text(
                             '${_filteredHospitals.length} hospitals found',
                             style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.8),
-                                fontSize: 12),
+                              color: Colors.white.withValues(alpha: 0.8),
+                              fontSize: 12,
+                            ),
                           ),
                       ],
                     ),
@@ -273,12 +317,15 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                     onTap: () => setState(() => _showMap = !_showMap),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 7),
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.3)),
+                          color: Colors.white.withValues(alpha: 0.3),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -294,9 +341,10 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                           Text(
                             _showMap ? 'List' : 'Map',
                             style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold),
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ],
                       ),
@@ -312,28 +360,30 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: [
                     BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4)),
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
                   ],
                 ),
                 child: Autocomplete<NearbyPlace>(
                   optionsBuilder: (TextEditingValue textEditingValue) async {
                     _latestSearchQuery = textEditingValue.text;
                     final currentQuery = textEditingValue.text;
-                    
+
                     _onSearchChanged(currentQuery);
                     if (currentQuery.trim().length < 3) {
                       return const Iterable<NearbyPlace>.empty();
                     }
-                    
+
                     // Debounce to prevent Nominatim rate-limiting
                     await Future.delayed(const Duration(milliseconds: 1000));
                     if (_latestSearchQuery != currentQuery) {
                       return const Iterable<NearbyPlace>.empty(); // Aborted
                     }
-                    
-                    final pos = _currentPosition ??
+
+                    final pos =
+                        _currentPosition ??
                         Position(
                           latitude: 13.0827,
                           longitude: 80.2707,
@@ -364,34 +414,46 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                       ),
                     );
                   },
-                  fieldViewBuilder: (context, textEditingController, focusNode, onFieldSubmitted) {
-                    return TextField(
-                      controller: textEditingController,
-                      focusNode: focusNode,
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: _onSearchSubmitted,
-                      decoration: InputDecoration(
-                        hintText: 'Search hospital name or area...',
-                        hintStyle: TextStyle(
-                            color: context.colors.textSecondary,
-                            fontSize: 14),
-                        prefixIcon: Icon(FontAwesomeIcons.magnifyingGlass,
-                            size: 15, color: context.colors.primary),
-                        suffixIcon: textEditingController.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.close, size: 18),
-                                onPressed: () {
-                                  textEditingController.clear();
-                                  _onSearchChanged('');
-                                },
-                              )
-                            : null,
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 14),
-                      ),
-                    );
-                  },
+                  fieldViewBuilder:
+                      (
+                        context,
+                        textEditingController,
+                        focusNode,
+                        onFieldSubmitted,
+                      ) {
+                        return TextField(
+                          controller: textEditingController,
+                          focusNode: focusNode,
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: _onSearchSubmitted,
+                          decoration: InputDecoration(
+                            hintText: 'Search hospital name or area...',
+                            hintStyle: TextStyle(
+                              color: context.colors.textSecondary,
+                              fontSize: 14,
+                            ),
+                            prefixIcon: Icon(
+                              FontAwesomeIcons.magnifyingGlass,
+                              size: 15,
+                              color: context.colors.primary,
+                            ),
+                            suffixIcon: textEditingController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.close, size: 18),
+                                    onPressed: () {
+                                      textEditingController.clear();
+                                      _onSearchChanged('');
+                                    },
+                                  )
+                                : null,
+                            border: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                          ),
+                        );
+                      },
                   optionsViewBuilder: (context, onSelected, options) {
                     return Align(
                       alignment: Alignment.topLeft,
@@ -412,7 +474,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                                 leading: Container(
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
-                                    color: context.colors.primary.withValues(alpha: 0.1),
+                                    color: context.colors.primary.withValues(
+                                      alpha: 0.1,
+                                    ),
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                   child: FaIcon(
@@ -498,7 +562,10 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
               },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: isActive
                       ? context.colors.primary
@@ -507,10 +574,12 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   boxShadow: isActive
                       ? [
                           BoxShadow(
-                              color:
-                                  context.colors.primary.withValues(alpha: 0.35),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4))
+                            color: context.colors.primary.withValues(
+                              alpha: 0.35,
+                            ),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
                         ]
                       : [],
                 ),
@@ -518,8 +587,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   f,
                   style: TextStyle(
                     color: isActive ? Colors.white : context.colors.primary,
-                    fontWeight:
-                        isActive ? FontWeight.bold : FontWeight.w500,
+                    fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
                     fontSize: 13,
                   ),
                 ),
@@ -542,7 +610,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         decoration: BoxDecoration(
           border: Border(
             bottom: BorderSide(
-                color: Colors.black.withValues(alpha: 0.06), width: 1),
+              color: Colors.black.withValues(alpha: 0.06),
+              width: 1,
+            ),
           ),
         ),
         child: Stack(
@@ -555,10 +625,15 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
               ),
               children: [
                 TileLayer(
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  key: ValueKey(_tileLayerVersion),
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.smartqueue.app',
                   maxZoom: 19,
+                  errorTileCallback: (tile, error, stackTrace) {
+                    if (mounted && _tileErrorCount < 5) {
+                      setState(() => _tileErrorCount++);
+                    }
+                  },
                 ),
                 const RichAttributionWidget(
                   attributions: [],
@@ -569,33 +644,39 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   MarkerLayer(
                     markers: [
                       Marker(
-                        point: LatLng(_currentPosition!.latitude,
-                            _currentPosition!.longitude),
+                        point: LatLng(
+                          _currentPosition!.latitude,
+                          _currentPosition!.longitude,
+                        ),
                         width: 44,
                         height: 44,
                         child: Container(
                           decoration: BoxDecoration(
                             color: context.colors.primary,
                             shape: BoxShape.circle,
-                            border:
-                                Border.all(color: Colors.white, width: 3),
+                            border: Border.all(color: Colors.white, width: 3),
                             boxShadow: [
                               BoxShadow(
-                                  color: context.colors.primary
-                                      .withValues(alpha: 0.5),
-                                  blurRadius: 12)
+                                color: context.colors.primary.withValues(
+                                  alpha: 0.5,
+                                ),
+                                blurRadius: 12,
+                              ),
                             ],
                           ),
-                          child: const Icon(Icons.my_location,
-                              color: Colors.white, size: 20),
+                          child: const Icon(
+                            Icons.my_location,
+                            color: Colors.white,
+                            size: 20,
+                          ),
                         ),
                       ),
                       ..._filteredHospitals.map((h) {
                         final crowdColor = h.estimatedCrowdLevel == 'Low'
                             ? const Color(0xFF10B981)
                             : h.estimatedCrowdLevel == 'Medium'
-                                ? const Color(0xFFF59E0B)
-                                : const Color(0xFFEF4444);
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFFEF4444);
                         return Marker(
                           point: LatLng(h.latitude, h.longitude),
                           width: 40,
@@ -611,18 +692,24 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                                     shape: BoxShape.circle,
                                     boxShadow: [
                                       BoxShadow(
-                                          color: crowdColor.withValues(
-                                              alpha: 0.5),
-                                          blurRadius: 8)
+                                        color: crowdColor.withValues(
+                                          alpha: 0.5,
+                                        ),
+                                        blurRadius: 8,
+                                      ),
                                     ],
                                   ),
                                   child: const Icon(
-                                      FontAwesomeIcons.hospital,
-                                      color: Colors.white,
-                                      size: 13),
+                                    FontAwesomeIcons.hospital,
+                                    color: Colors.white,
+                                    size: 13,
+                                  ),
                                 ),
-                                Container(width: 2, height: 5,
-                                    color: crowdColor),
+                                Container(
+                                  width: 2,
+                                  height: 5,
+                                  color: crowdColor,
+                                ),
                               ],
                             ),
                           ),
@@ -640,9 +727,12 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                 onTap: () {
                   if (_currentPosition != null) {
                     _mapController.move(
-                        LatLng(_currentPosition!.latitude,
-                            _currentPosition!.longitude),
-                        14);
+                      LatLng(
+                        _currentPosition!.latitude,
+                        _currentPosition!.longitude,
+                      ),
+                      14,
+                    );
                   }
                 },
                 child: Container(
@@ -652,18 +742,108 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.15),
-                          blurRadius: 8)
+                        color: Colors.black.withValues(alpha: 0.15),
+                        blurRadius: 8,
+                      ),
                     ],
                   ),
-                  child: Icon(Icons.my_location,
-                      color: context.colors.primary, size: 18),
+                  child: Icon(
+                    Icons.my_location,
+                    color: context.colors.primary,
+                    size: 18,
+                  ),
                 ),
               ),
             ),
-
+            if (_tileErrorCount >= 3)
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Material(
+                  color: context.colors.cardBackground.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.layers_clear_outlined,
+                          size: 14,
+                          color: context.colors.error,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Map tiles unavailable',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: context.colors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => setState(() {
+                            _tileErrorCount = 0;
+                            _tileLayerVersion++;
+                          }),
+                          child: Text(
+                            'Retry tiles',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: context.colors.primary,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildCachedBanner() {
+    final colors = context.colors;
+    final mins = _cachedAt == null
+        ? null
+        : DateTime.now().difference(_cachedAt!).inMinutes;
+    final ageLabel = mins == null
+        ? 'recently'
+        : (mins <= 0 ? 'just now' : '${mins}m ago');
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.primary.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.history_toggle_off, size: 17, color: colors.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _isRefreshingLive
+                  ? 'Showing cached data (${_allHospitals.length} in ${_lastLoadDurationMs}ms) • Updating live...'
+                  : 'Showing cached OpenStreetMap data ($ageLabel, ${_lastLoadDurationMs}ms).',
+              style: TextStyle(fontSize: 12.5, color: colors.textPrimary),
+            ),
+          ),
+          if (!_isRefreshingLive)
+            TextButton(
+              onPressed: () => _fetchHospitals(forceRefresh: true),
+              child: const Text('Refresh'),
+            ),
+        ],
       ),
     );
   }
@@ -682,7 +862,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   ? 'Getting your location...'
                   : 'Finding nearby hospitals...',
               style: TextStyle(
-                  color: context.colors.textSecondary, fontSize: 14),
+                color: context.colors.textSecondary,
+                fontSize: 14,
+              ),
             ),
           ],
         ),
@@ -696,12 +878,17 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(FontAwesomeIcons.triangleExclamation,
-                  size: 48, color: context.colors.error),
+              Icon(
+                FontAwesomeIcons.triangleExclamation,
+                size: 48,
+                color: context.colors.error,
+              ),
               const SizedBox(height: 16),
-              Text(_errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: context.colors.textSecondary)),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.colors.textSecondary),
+              ),
               const SizedBox(height: 24),
               ElevatedButton(
                 onPressed: () {
@@ -712,10 +899,12 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   }
                 },
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: context.colors.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16))),
+                  backgroundColor: context.colors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
                 child: const Text('Retry'),
               ),
             ],
@@ -729,18 +918,24 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(FontAwesomeIcons.hospital,
-                size: 52, color: Colors.grey[300]),
+            Icon(FontAwesomeIcons.hospital, size: 52, color: Colors.grey[300]),
             const SizedBox(height: 16),
-            Text('No hospitals found',
-                style: TextStyle(
-                    color: context.colors.textSecondary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600)),
+            Text(
+              'No hospitals found',
+              style: TextStyle(
+                color: context.colors.textSecondary,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             const SizedBox(height: 8),
-            Text('Try adjusting your search or filter',
-                style: TextStyle(
-                    color: context.colors.textSecondary, fontSize: 13)),
+            Text(
+              'Try adjusting your search or filter',
+              style: TextStyle(
+                color: context.colors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
           ],
         ),
       );
@@ -748,8 +943,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
 
     return SlideTransition(
       position: Tween<Offset>(
-              begin: const Offset(0, 0.15), end: Offset.zero)
-          .animate(_slideAnim),
+        begin: const Offset(0, 0.15),
+        end: Offset.zero,
+      ).animate(_slideAnim),
       child: ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
@@ -766,8 +962,8 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
     final crowdColor = h.estimatedCrowdLevel == 'Low'
         ? const Color(0xFF10B981)
         : h.estimatedCrowdLevel == 'Medium'
-            ? const Color(0xFFF59E0B)
-            : const Color(0xFFEF4444);
+        ? const Color(0xFFF59E0B)
+        : const Color(0xFFEF4444);
 
     final driveMins = (h.distanceInKm / 30 * 60).round();
     final driveText = driveMins < 1 ? '< 1 min' : '$driveMins min drive';
@@ -779,7 +975,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
       builder: (context, val, child) => Opacity(
         opacity: val,
         child: Transform.translate(
-            offset: Offset(0, 20 * (1 - val)), child: child),
+          offset: Offset(0, 20 * (1 - val)),
+          child: child,
+        ),
       ),
       child: GestureDetector(
         onTap: () => _focusOnHospital(h),
@@ -800,8 +998,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
             children: [
               // ── Image / icon banner ────────────────────────────────────────
               ClipRRect(
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(24)),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
                 child: Container(
                   height: 110,
                   decoration: BoxDecoration(
@@ -825,9 +1024,11 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                         )
                       else
                         Center(
-                          child: FaIcon(FontAwesomeIcons.hospital,
-                              size: 44,
-                              color: Colors.white.withValues(alpha: 0.35)),
+                          child: FaIcon(
+                            FontAwesomeIcons.hospital,
+                            size: 44,
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
                         ),
                       // Open/Closed badge
                       Positioned(
@@ -835,7 +1036,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                         right: 12,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 5),
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
                           decoration: BoxDecoration(
                             color: h.openNow
                                 ? const Color(0xFF10B981)
@@ -846,9 +1049,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                h.openNow
-                                    ? Icons.check_circle
-                                    : Icons.cancel,
+                                h.openNow ? Icons.check_circle : Icons.cancel,
                                 color: Colors.white,
                                 size: 12,
                               ),
@@ -856,9 +1057,10 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                               Text(
                                 h.openNow ? 'Open' : 'Closed',
                                 style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold),
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ],
                           ),
@@ -870,7 +1072,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                         left: 12,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.95),
                             borderRadius: BorderRadius.circular(12),
@@ -878,20 +1082,25 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.star,
-                                  color: Color(0xFFF59E0B), size: 13),
+                              const Icon(
+                                Icons.star,
+                                color: Color(0xFFF59E0B),
+                                size: 13,
+                              ),
                               const SizedBox(width: 3),
                               Text(
                                 h.rating.toStringAsFixed(1),
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
                               ),
                               Text(
                                 ' (${h.userRatingsTotal})',
                                 style: TextStyle(
-                                    color: context.colors.textSecondary,
-                                    fontSize: 10),
+                                  color: context.colors.textSecondary,
+                                  fontSize: 10,
+                                ),
                               ),
                             ],
                           ),
@@ -903,19 +1112,23 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                         right: 12,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: crowdColor.withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: crowdColor.withValues(alpha: 0.4)),
+                              color: crowdColor.withValues(alpha: 0.4),
+                            ),
                           ),
                           child: Text(
                             '${h.estimatedCrowdLevel} Crowd',
                             style: TextStyle(
-                                color: crowdColor,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold),
+                              color: crowdColor,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ),
@@ -933,25 +1146,29 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                     Text(
                       h.name,
                       style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                          letterSpacing: 0.1),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        letterSpacing: 0.1,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 5),
                     Row(
                       children: [
-                        Icon(FontAwesomeIcons.locationDot,
-                            size: 11,
-                            color: context.colors.textSecondary),
+                        Icon(
+                          FontAwesomeIcons.locationDot,
+                          size: 11,
+                          color: context.colors.textSecondary,
+                        ),
                         const SizedBox(width: 5),
                         Expanded(
                           child: Text(
                             h.address,
                             style: TextStyle(
-                                color: context.colors.textSecondary,
-                                fontSize: 12),
+                              color: context.colors.textSecondary,
+                              fontSize: 12,
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -986,21 +1203,28 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                           child: OutlinedButton.icon(
                             onPressed: () => _navigateTo(h),
                             style: OutlinedButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 12),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
                               shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14)),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                               side: BorderSide(
-                                  color: context.colors.primary, width: 1.5),
+                                color: context.colors.primary,
+                                width: 1.5,
+                              ),
                             ),
-                            icon: Icon(FontAwesomeIcons.mapLocationDot,
-                                size: 14,
-                                color: context.colors.primary),
-                            label: Text('Navigate',
-                                style: TextStyle(
-                                    color: context.colors.primary,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13)),
+                            icon: Icon(
+                              FontAwesomeIcons.mapLocationDot,
+                              size: 14,
+                              color: context.colors.primary,
+                            ),
+                            label: Text(
+                              'Navigate',
+                              style: TextStyle(
+                                color: context.colors.primary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -1011,26 +1235,32 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                             onPressed: () => Navigator.push(
                               context,
                               MaterialPageRoute(
-                                  builder: (_) =>
-                                      HospitalDetailsScreen(place: h)),
+                                builder: (_) => HospitalDetailsScreen(place: h),
+                              ),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: context.colors.primary,
                               foregroundColor: Colors.white,
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 12),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
                               shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14)),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                               elevation: 3,
-                              shadowColor: context.colors.primary
-                                  .withValues(alpha: 0.4),
+                              shadowColor: context.colors.primary.withValues(
+                                alpha: 0.4,
+                              ),
                             ),
-                            icon: const Icon(FontAwesomeIcons.calendarCheck,
-                                size: 13),
-                            label: const Text('Book Appointment',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13)),
+                            icon: const Icon(
+                              FontAwesomeIcons.calendarCheck,
+                              size: 13,
+                            ),
+                            label: const Text(
+                              'Book Appointment',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -1057,11 +1287,14 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         children: [
           Icon(icon, size: 11, color: color),
           const SizedBox(width: 5),
-          Text(label,
-              style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold)),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -1073,33 +1306,43 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
       context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (_) => Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(h.name,
-                style: const TextStyle(
-                    fontWeight: FontWeight.bold, fontSize: 18)),
+            Text(
+              h.name,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+            ),
             const SizedBox(height: 6),
-            Text(h.address,
-                style: TextStyle(
-                    color: context.colors.textSecondary, fontSize: 13)),
+            Text(
+              h.address,
+              style: TextStyle(
+                color: context.colors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
             const SizedBox(height: 16),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _sheetStat('Distance',
-                    '${h.distanceInKm.toStringAsFixed(1)} km',
-                    context.colors.primary),
                 _sheetStat(
-                    'Rating', '⭐ ${h.rating}', const Color(0xFFF59E0B)),
-                _sheetStat('Crowd', h.estimatedCrowdLevel,
-                    h.estimatedCrowdLevel == 'High'
-                        ? context.colors.error
-                        : context.colors.success),
+                  'Distance',
+                  '${h.distanceInKm.toStringAsFixed(1)} km',
+                  context.colors.primary,
+                ),
+                _sheetStat('Rating', '⭐ ${h.rating}', const Color(0xFFF59E0B)),
+                _sheetStat(
+                  'Crowd',
+                  h.estimatedCrowdLevel,
+                  h.estimatedCrowdLevel == 'High'
+                      ? context.colors.error
+                      : context.colors.success,
+                ),
               ],
             ),
             const SizedBox(height: 20),
@@ -1111,7 +1354,8 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                        builder: (_) => HospitalDetailsScreen(place: h)),
+                      builder: (_) => HospitalDetailsScreen(place: h),
+                    ),
                   );
                 },
                 style: ElevatedButton.styleFrom(
@@ -1119,12 +1363,14 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
                 icon: const Icon(FontAwesomeIcons.calendarCheck, size: 14),
-                label: const Text('Book Appointment',
-                    style: TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 15)),
+                label: const Text(
+                  'Book Appointment',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
               ),
             ),
           ],
@@ -1136,13 +1382,19 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
   Widget _sheetStat(String label, String value, Color color) {
     return Column(
       children: [
-        Text(value,
-            style: TextStyle(
-                color: color, fontSize: 18, fontWeight: FontWeight.w900)),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 18,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
         const SizedBox(height: 4),
-        Text(label,
-            style: TextStyle(
-                color: context.colors.textSecondary, fontSize: 12)),
+        Text(
+          label,
+          style: TextStyle(color: context.colors.textSecondary, fontSize: 12),
+        ),
       ],
     );
   }

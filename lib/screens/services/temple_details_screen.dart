@@ -1,11 +1,16 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/responsive/breakpoints.dart';
 import '../../core/responsive/responsive_layout.dart';
+import '../../models/nearby_place.dart';
+import '../../models/queue_token_model.dart';
 import '../../models/temple_booking_mock.dart';
 import '../../repositories/booking_repository.dart';
+import '../../repositories/queue_repository.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_colors.dart';
 import '../tracking/live_queue_tracking_screen.dart';
 import 'digital_smart_token_wallet_screen.dart';
@@ -27,12 +32,65 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
   late List<DateTime> _dates;
   final List<String> _timeSlots = ['6:00 AM', '9:30 AM', '11:00 AM', '2:00 PM', '4:30 PM', '6:30 PM'];
 
+  final QueueRepository _queueRepo = QueueRepository();
+
   @override
   void initState() {
     super.initState();
     // 5 days starting from today
     final now = DateTime.now();
     _dates = List.generate(5, (i) => now.add(Duration(days: i)));
+    _loadBookmarkState();
+  }
+
+  NearbyPlace get _asNearbyPlace => NearbyPlace(
+        placeId: widget.temple.id,
+        name: widget.temple.name,
+        address: widget.temple.location,
+        latitude: 0,
+        longitude: 0,
+        rating: widget.temple.rating,
+        userRatingsTotal: 0,
+        openNow: true,
+        category: 'Temple',
+        imageUrl: widget.temple.imageUrl,
+        avgWaitMinutes: 15,
+      );
+
+  Future<void> _loadBookmarkState() async {
+    if (Firebase.apps.isEmpty) return;
+    try {
+      final saved = await ApiService.getSavedServices();
+      if (!mounted) return;
+      final isSaved =
+          saved.any((item) => item['placeId'] == widget.temple.id);
+      setState(() => _isBookmarked = isSaved);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleBookmark() async {
+    final nextVal = !_isBookmarked;
+    setState(() => _isBookmarked = nextVal);
+    try {
+      await ApiService.toggleSavedPlace(_asNearbyPlace, save: nextVal);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextVal ? 'Temple saved to favourites.' : 'Removed from favourites.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isBookmarked = !nextVal);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update favourite: $e'),
+          backgroundColor: context.colors.error,
+        ),
+      );
+    }
   }
 
   Color _getStatusColor(String status) {
@@ -131,7 +189,7 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                     ? const Color(0xFFEA580C)
                     : context.colors.textPrimary,
               ),
-              onPressed: () => setState(() => _isBookmarked = !_isBookmarked),
+              onPressed: _toggleBookmark,
             ),
           ],
         ),
@@ -218,7 +276,7 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                 ),
                 actions: [
                   GestureDetector(
-                    onTap: () => setState(() => _isBookmarked = !_isBookmarked),
+                    onTap: _toggleBookmark,
                     child: Container(
                       margin: const EdgeInsets.all(8),
                       decoration: const BoxDecoration(
@@ -437,9 +495,67 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                   style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
                 ),
               ),
+              if (widget.temple.isReferenceSchedule)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'Reference Guide',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          StreamBuilder<QueueDocumentModel?>(
+            stream: Firebase.apps.isEmpty
+                ? Stream.value(null)
+                : _queueRepo.watchQueue(widget.temple.id),
+            builder: (context, qSnap) {
+              final queue = qSnap.data;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEA580C).withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        queue == null
+                            ? 'Live Queue: Starts on first booking'
+                            : 'Live Serving ${queue.nowServingToken} • ${queue.waitingCount} waiting',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFEA580C),
+                        ),
+                      ),
+                    ),
+                    if (queue != null)
+                      Text(
+                        '~${queue.estimatedWaitingMinutes}m',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFFEA580C),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
           _darshanRow('Free Darshan', widget.temple.freeDarshanWait, 'Free Entry', const Color(0xFF22C55E)),
           const Divider(height: 24),
           _darshanRow('Special Entry', widget.temple.specialEntryWait, widget.temple.specialEntryPrice, const Color(0xFFF59E0B)),

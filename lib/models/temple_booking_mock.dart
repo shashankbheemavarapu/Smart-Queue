@@ -35,6 +35,7 @@ class TempleBookingMock {
 
   // Facilities
   final List<String> facilities;
+  final bool isReferenceSchedule;
 
   TempleBookingMock({
     required this.id,
@@ -65,6 +66,7 @@ class TempleBookingMock {
     required this.forecastEvening,
     required this.forecastNight,
     required this.facilities,
+    this.isReferenceSchedule = true,
   });
 }
 

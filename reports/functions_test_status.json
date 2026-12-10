@@ -1,0 +1,5 @@
+﻿{
+    "summary":  "node --check index.js \u0026 grant_staff.js passed; node --test functions/test_functions.js 2/2 passed",
+    "status":  "PASS",
+    "exit_code":  0
+}

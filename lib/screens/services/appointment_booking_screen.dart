@@ -11,7 +11,15 @@ import 'package:smart_queue/screens/status/queue_confirmation_screen.dart';
 
 class AppointmentBookingScreen extends StatefulWidget {
   final PlaceDetails place;
-  const AppointmentBookingScreen({super.key, required this.place});
+  final String? serviceType;
+  final List<String>? documentChecklist;
+
+  const AppointmentBookingScreen({
+    super.key,
+    required this.place,
+    this.serviceType,
+    this.documentChecklist,
+  });
 
   @override
   State<AppointmentBookingScreen> createState() => _AppointmentBookingScreenState();
@@ -39,7 +47,13 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
       lastDate: today.add(const Duration(days: 60)),
     );
     if (picked != null && mounted) {
-      setState(() => _selectedDate = picked);
+      final validSlots = _availableSlotsForDate(picked);
+      setState(() {
+        _selectedDate = picked;
+        if (validSlots.isNotEmpty && !validSlots.contains(_selectedTime)) {
+          _selectedTime = validSlots.first;
+        }
+      });
     }
   }
 
@@ -47,6 +61,30 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
     '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM',
     '02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM'
   ];
+
+  List<String> _availableSlotsForDate(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final isToday =
+        date.year == today.year &&
+        date.month == today.month &&
+        date.day == today.day;
+    if (!isToday) return _timeSlots;
+
+    final cutoff = now.add(const Duration(minutes: 30));
+    return _timeSlots.where((slot) {
+      final m = RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)$', caseSensitive: false)
+          .firstMatch(slot);
+      if (m == null) return true;
+      var hour = int.parse(m.group(1)!);
+      final min = int.parse(m.group(2)!);
+      final isPm = m.group(3)!.toUpperCase() == 'PM';
+      if (isPm && hour != 12) hour += 12;
+      if (!isPm && hour == 12) hour = 0;
+      return DateTime(date.year, date.month, date.day, hour, min)
+          .isAfter(cutoff);
+    }).toList();
+  }
 
   Future<void> _handleBooking() async {
     if (!_formKey.currentState!.validate()) return;
@@ -72,6 +110,7 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
         phone: _phone,
         appointmentDate: _selectedDate,
         appointmentTime: _selectedTime,
+        serviceType: widget.serviceType,
       );
 
       if (!mounted) return;
@@ -125,27 +164,34 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
       ],
     );
 
+    final availableSlots = _availableSlotsForDate(_selectedDate);
     final timeSection = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Appointment Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: context.colors.textPrimary)),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: _timeSlots.map((time) {
-            bool isSelected = _selectedTime == time;
-            return ChoiceChip(
-              label: Text(time),
-              selected: isSelected,
-              onSelected: (selected) {
-                if (selected) setState(() => _selectedTime = time);
-              },
-              selectedColor: context.colors.primary,
-              labelStyle: TextStyle(color: isSelected ? Colors.white : context.colors.textPrimary),
-            );
-          }).toList(),
-        ),
+        if (availableSlots.isEmpty)
+          Text(
+            'No remaining slots today. Please pick tomorrow or a future date.',
+            style: TextStyle(color: context.colors.error, fontSize: 13),
+          )
+        else
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: availableSlots.map((time) {
+              bool isSelected = _selectedTime == time;
+              return ChoiceChip(
+                label: Text(time),
+                selected: isSelected,
+                onSelected: (selected) {
+                  if (selected) setState(() => _selectedTime = time);
+                },
+                selectedColor: context.colors.primary,
+                labelStyle: TextStyle(color: isSelected ? Colors.white : context.colors.textPrimary),
+              );
+            }).toList(),
+          ),
       ],
     );
 
@@ -176,7 +222,16 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                     ),
                     child: Row(
                       children: [
-                        Icon(FontAwesomeIcons.hospital, color: context.colors.primary, size: 30),
+                        Icon(
+                          widget.place.category.toLowerCase().contains('govt') ||
+                                  widget.place.category.toLowerCase().contains('government')
+                              ? FontAwesomeIcons.landmark
+                              : widget.place.category.toLowerCase().contains('bus')
+                                  ? FontAwesomeIcons.bus
+                                  : FontAwesomeIcons.hospital,
+                          color: context.colors.primary,
+                          size: 30,
+                        ),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(
@@ -185,12 +240,62 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                               Text(widget.place.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.colors.textPrimary)),
                               const SizedBox(height: 4),
                               Text(widget.place.address, style: TextStyle(color: context.colors.textSecondary, fontSize: 12), maxLines: 2),
+                              if (widget.serviceType != null) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Service: ${widget.serviceType}',
+                                  style: TextStyle(
+                                    color: context.colors.primary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         )
                       ],
                     ),
                   ),
+                  if (widget.documentChecklist != null &&
+                      widget.documentChecklist!.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: context.colors.cardBackground,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Theme.of(context).dividerColor),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Required Documents Checklist',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: context.colors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          ...widget.documentChecklist!.map(
+                            (d) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Text(
+                                '• $d',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.colors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 32),
 
                   // Form Fields

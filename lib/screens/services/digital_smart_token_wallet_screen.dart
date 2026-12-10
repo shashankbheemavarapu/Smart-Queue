@@ -76,6 +76,58 @@ class _DigitalSmartTokenWalletScreenState
     }
   }
 
+  bool _isCancelling = false;
+
+  Future<void> _confirmAndCancelToken(QueueTokenModel token) async {
+    if (_isCancelling) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Cancel Token ${token.tokenNumber}?'),
+        content: Text(
+          'This will release your spot in the ${token.placeName} queue and update the waiting count.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep Token'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.colors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cancel Token'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _isCancelling = true);
+    try {
+      await _queueRepo.cancelToken(token.tokenId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Token ${token.tokenNumber} cancelled.'),
+          backgroundColor: context.colors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not cancel token: $e'),
+          backgroundColor: context.colors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isCancelling = false);
+    }
+  }
+
   Future<void> _shareToken(List<QueueTokenModel> tokens) async {
     if (tokens.isEmpty) return;
     final token = tokens[_selectedTokenIndex.clamp(0, tokens.length - 1)];
@@ -215,7 +267,7 @@ class _DigitalSmartTokenWalletScreenState
                     else
                       ResponsiveGrid.builder(
                         maxCrossAxisExtent: context.isMobile ? 560 : 380,
-                        mainAxisExtent: 600,
+                        mainAxisExtent: 645,
                         crossAxisSpacing: 16,
                         mainAxisSpacing: 16,
                         itemCount: tokens.length,
@@ -238,7 +290,10 @@ class _DigitalSmartTokenWalletScreenState
                                 ),
                               );
                             },
-                            child: _buildTokenCard(token),
+                            child: _buildTokenCard(
+                              token,
+                              allowCancel: !isOfflineDemo && token.isActive,
+                            ),
                           );
                         },
                       ),
@@ -252,7 +307,7 @@ class _DigitalSmartTokenWalletScreenState
     );
   }
 
-  Widget _buildTokenCard(QueueTokenModel token) {
+  Widget _buildTokenCard(QueueTokenModel token, {bool allowCancel = false}) {
     final color = _colorForToken(context, token);
     final issuedTime = DateFormat('MMM d, h:mm a').format(token.createdAt);
 
@@ -458,6 +513,25 @@ class _DigitalSmartTokenWalletScreenState
                       ),
                     ],
                   ),
+                  if (allowCancel) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _isCancelling
+                            ? null
+                            : () => _confirmAndCancelToken(token),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: context.colors.error,
+                          side: BorderSide(
+                            color: context.colors.error.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        icon: const Icon(Icons.cancel_outlined, size: 16),
+                        label: const Text('Cancel Token'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

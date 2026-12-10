@@ -190,7 +190,9 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(nextVal ? 'Saved to bookmarks.' : 'Removed from bookmarks.'),
+          content: Text(
+            nextVal ? 'Saved to bookmarks.' : 'Removed from bookmarks.',
+          ),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -218,35 +220,37 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
       return;
     }
     _queueSub?.cancel();
-    _queueSub = _queueRepo.watchQueue(widget.place!.placeId).listen(
-      (queue) {
-        if (!mounted) return;
-        if (queue == null) {
-          setState(() {
-            _queueUnavailable = true;
-            _currentToken = null;
-            _inQueue = null;
-            _nowServingCode = null;
-            _waitTime = 'Unavailable';
-          });
-          return;
-        }
-        setState(() {
-          _queueUnavailable = false;
-          _currentToken = queue.nowServingNumber;
-          _inQueue = queue.waitingCount;
-          _nowServingCode = queue.nowServingToken;
-          _waitTime = '~${queue.estimatedWaitingMinutes} min';
-        });
-      },
-      onError: (_) {
-        if (!mounted) return;
-        setState(() {
-          _queueUnavailable = true;
-          _waitTime = 'Unavailable';
-        });
-      },
-    );
+    _queueSub = _queueRepo
+        .watchQueue(widget.place!.placeId)
+        .listen(
+          (queue) {
+            if (!mounted) return;
+            if (queue == null) {
+              setState(() {
+                _queueUnavailable = true;
+                _currentToken = null;
+                _inQueue = null;
+                _nowServingCode = null;
+                _waitTime = 'Unavailable';
+              });
+              return;
+            }
+            setState(() {
+              _queueUnavailable = false;
+              _currentToken = queue.nowServingNumber;
+              _inQueue = queue.waitingCount;
+              _nowServingCode = queue.nowServingToken;
+              _waitTime = '~${queue.estimatedWaitingMinutes} min';
+            });
+          },
+          onError: (_) {
+            if (!mounted) return;
+            setState(() {
+              _queueUnavailable = true;
+              _waitTime = 'Unavailable';
+            });
+          },
+        );
   }
 
   Future<void> _loadDoctors() async {
@@ -304,9 +308,12 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
         queueType: _selectedDepartment,
         patientName: _nameController.text.trim(),
       );
-      final tokenNum = (result['token_number'] as num?)?.toInt() ?? ((_currentToken ?? 0) + 1);
+      final tokenNum =
+          (result['token_number'] as num?)?.toInt() ??
+          ((_currentToken ?? 0) + 1);
       final tokenCode = result['token_code']?.toString();
-      final waiting = (result['waiting'] as num?)?.toInt() ?? ((_inQueue ?? 0) + 1);
+      final waiting =
+          (result['waiting'] as num?)?.toInt() ?? ((_inQueue ?? 0) + 1);
       if (mounted) {
         setState(() {
           _queueUnavailable = false;
@@ -591,7 +598,7 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
   Widget build(BuildContext context) {
     final title = widget.place?.name ?? 'Hospital Details';
     final address = widget.place?.address ?? 'Address unavailable';
-    final rating = widget.place?.rating ?? 4.8;
+    final rating = widget.place?.rating ?? 0.0;
     final isOpen = widget.place?.openNow ?? true;
 
     if (context.isDesktop) {
@@ -977,7 +984,7 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
           const Icon(Icons.star, color: Color(0xFFF59E0B), size: 13),
           const SizedBox(width: 3),
           Text(
-            rating.toStringAsFixed(1),
+            rating > 0 ? rating.toStringAsFixed(1) : 'OSM',
             style: const TextStyle(
               color: Color(0xFFF59E0B),
               fontSize: 12,
@@ -1100,8 +1107,13 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
                         child: Text(
                           _queueUnavailable ? 'QUEUE STATUS' : 'LIVE TOKEN',
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 11,
-                            fontWeight: FontWeight.w600, letterSpacing: 1.2)),
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.2,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -1126,7 +1138,8 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
                     _queueUnavailable
                         ? 'No live queue yet (joins start at #1)'
                         : 'Currently serving',
-                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
                 ],
               ),
             ),
@@ -1225,7 +1238,7 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Wait Time Analytics',
+                        'Typical Visiting Pattern (Heuristic)',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
@@ -1233,7 +1246,7 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
                         ),
                       ),
                       Text(
-                        'Crowd level by hour today',
+                        'Reference hourly estimate (live wait shown above)',
                         style: TextStyle(
                           fontSize: 11,
                           color: context.colors.textSecondary,
@@ -1273,7 +1286,7 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
             const SizedBox(height: 20),
             // Bar chart
             SizedBox(
-              height: 124,
+              height: 148,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: List.generate(_crowdData.length, (i) {
@@ -1294,12 +1307,16 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
                               color: const Color(0xFF0A84FF),
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: Text(
-                              '${val}m',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 8,
-                                fontWeight: FontWeight.bold,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '${val}m',
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ),
@@ -1319,16 +1336,20 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
                           ),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          _hourLabels[i],
-                          style: TextStyle(
-                            fontSize: 8.5,
-                            color: isCurrent
-                                ? const Color(0xFF0A84FF)
-                                : const Color(0xFF94A3B8),
-                            fontWeight: isCurrent
-                                ? FontWeight.bold
-                                : FontWeight.normal,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _hourLabels[i],
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              color: isCurrent
+                                  ? const Color(0xFF0A84FF)
+                                  : const Color(0xFF94A3B8),
+                              fontWeight: isCurrent
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
                           ),
                         ),
                       ],
@@ -1412,6 +1433,26 @@ class _HospitalDetailsScreenState extends State<HospitalDetailsScreen>
         const SizedBox(height: 12),
         if (_loadingDoctors)
           const Center(child: CircularProgressIndicator())
+        else if (_doctors.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: context.colors.cardBackground,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Theme.of(context).dividerColor),
+              ),
+              child: Text(
+                'No doctor schedule published in Firestore for this hospital yet. You can still join the general queue or book an appointment.',
+                style: TextStyle(
+                  color: context.colors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          )
         else
           SizedBox(
             height: 210,

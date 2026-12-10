@@ -139,6 +139,7 @@ class BookingRepository {
     required String timeSlot,
     int partySize = 1,
     double amount = 0.0,
+    List<Map<String, dynamic>> cartItems = const [],
   }) async {
     if (!_isReady) {
       throw const BookingException('Firebase is not initialized.');
@@ -265,6 +266,7 @@ class BookingRepository {
             tokenNumber: tokenCode,
             status: 'confirmed',
             amount: amount,
+            cartItems: cartItems,
             createdAt: DateTime.now(),
           );
 
@@ -315,10 +317,125 @@ class BookingRepository {
 
   Future<void> cancelBooking(String bookingId) async {
     if (!_isReady) throw const BookingException('Firebase is not initialized.');
-    await _firestore.collection('bookings').doc(bookingId).update({
-      'status': 'cancelled',
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    final uid = _authService.currentUserId;
+    if (uid == null || uid.isEmpty) {
+      throw const BookingException('Please sign in to cancel your booking.');
+    }
+
+    final bookingRef = _firestore.collection('bookings').doc(bookingId);
+    final preview = await bookingRef.get();
+    if (!preview.exists || preview.data() == null) {
+      throw const BookingException('Booking not found.');
+    }
+    final pData = preview.data()!;
+    if (pData['userId'] != uid) {
+      throw const BookingException(
+        'Unauthorized: you can only cancel your own bookings.',
+      );
+    }
+
+    final safePlaceId = (pData['placeId'] as String?) ?? '';
+    final tokenNum = (pData['tokenNumber'] as String?) ?? '';
+    String? matchingTokenId;
+    if (safePlaceId.isNotEmpty && tokenNum.isNotEmpty) {
+      final tokenSnap = await _firestore
+          .collection('tokens')
+          .where('userId', isEqualTo: uid)
+          .get();
+      for (final d in tokenSnap.docs) {
+        final t = d.data();
+        if (t['placeId'] == safePlaceId &&
+            t['tokenNumber'] == tokenNum &&
+            QueueRepository.isTokenActive((t['status'] as String?) ?? '')) {
+          matchingTokenId = d.id;
+          break;
+        }
+      }
+    }
+
+    Object? innerError;
+    try {
+      await _firestore.runTransaction<void>((transaction) async {
+        try {
+          final snap = await transaction.get(bookingRef);
+          if (!snap.exists || snap.data() == null) {
+            throw const BookingException('Booking not found.');
+          }
+          final bData = snap.data()!;
+          if (bData['userId'] != uid) {
+            throw const BookingException('Unauthorized cancellation request.');
+          }
+          if (bData['status'] == 'cancelled') {
+            throw const BookingException('Booking is already cancelled.');
+          }
+
+          final tokenRef = matchingTokenId != null
+              ? _firestore.collection('tokens').doc(matchingTokenId)
+              : null;
+          final queueRef = safePlaceId.isNotEmpty
+              ? _firestore.collection('queues').doc(safePlaceId)
+              : null;
+          final lockRef = queueRef?.collection('active_users').doc(uid);
+
+          final tokenSnap =
+              tokenRef != null ? await transaction.get(tokenRef) : null;
+          final queueSnap =
+              queueRef != null ? await transaction.get(queueRef) : null;
+          final lockSnap =
+              lockRef != null ? await transaction.get(lockRef) : null;
+
+          transaction.update(bookingRef, {
+            'status': 'cancelled',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+
+          bool tokenCancelled = false;
+          if (tokenRef != null &&
+              tokenSnap != null &&
+              tokenSnap.exists &&
+              tokenSnap.data() != null &&
+              QueueRepository.isTokenActive(
+                (tokenSnap.data()!['status'] as String?) ?? '',
+              )) {
+            transaction.update(tokenRef, {
+              'status': 'cancelled',
+              'cancelReason': 'Booking cancelled by user',
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+            tokenCancelled = true;
+          }
+
+          if (tokenCancelled &&
+              queueRef != null &&
+              queueSnap != null &&
+              queueSnap.exists &&
+              queueSnap.data() != null) {
+            final prevWaiting =
+                (queueSnap.data()!['waitingCount'] as num?)?.toInt() ?? 0;
+            if (prevWaiting >= 1) {
+              transaction.update(queueRef, {
+                'waitingCount':
+                    QueueRepository.decrementedWaitingCount(prevWaiting),
+                'lastCancelledTokenId': matchingTokenId,
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+            }
+          }
+
+          if (lockRef != null &&
+              lockSnap != null &&
+              lockSnap.exists &&
+              lockSnap.data()?['tokenId'] == matchingTokenId) {
+            transaction.delete(lockRef);
+          }
+        } catch (e) {
+          innerError = e;
+          rethrow;
+        }
+      });
+    } catch (e) {
+      throw BookingException(friendlyErrorMessage(innerError ?? e));
+    }
   }
 
   Stream<List<BookingModel>> watchMyBookings() {

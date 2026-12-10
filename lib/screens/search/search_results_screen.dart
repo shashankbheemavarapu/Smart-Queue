@@ -36,6 +36,8 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
 
   List<NearbyPlace> _results = [];
   bool _isLoading = false;
+  bool _isFromCache = false;
+  DateTime? _cachedAt;
   String? _errorMessage;
   Position? _currentPosition;
 
@@ -85,8 +87,11 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
     });
   }
 
+  OsmRequestToken? _activeToken;
+
   @override
   void dispose() {
+    _activeToken?.cancel();
     _placesService.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -96,45 +101,78 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
   Future<void> _performSearch(String query) async {
     if (query.trim().isEmpty) return;
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    _activeToken?.cancel();
+    final token = OsmRequestToken();
+    _activeToken = token;
+
+    final pos = _currentPosition ?? OsmPlacesService.defaultFallbackPosition();
+    final snap = await _placesService.peekCachedSearch(
+      query: query,
+      currentPosition: pos,
+      categoryType: _selectedCategory,
+    );
+    if (!mounted || token.isCancelled) return;
+
+    final hasInstantCache = snap != null && snap.places.isNotEmpty;
+    if (hasInstantCache) {
+      final cachedFiltered = _selectedCategory == 'All'
+          ? snap.places
+          : snap.places.where(_matchesSelectedCategory).toList();
+      setState(() {
+        _results = cachedFiltered;
+        _isLoading = false;
+        _isFromCache = true;
+        _cachedAt = snap.cachedAt;
+        _errorMessage = null;
+      });
+      if (snap.isFresh) return;
+    } else {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
 
     try {
-      final pos =
+      final resolvedPos =
           _currentPosition ??
           await _placesService.getCurrentOrFallbackPosition();
-      _currentPosition = pos;
+      if (!mounted || token.isCancelled) return;
+      _currentPosition = resolvedPos;
 
       final results = await _placesService.searchPlacesByTextDebounced(
         query: query,
-        currentPosition: pos,
+        currentPosition: resolvedPos,
         categoryType: _selectedCategory,
+        cancelToken: token,
       );
+      if (!mounted || token.isCancelled) return;
 
       final filtered = _selectedCategory == 'All'
           ? results
           : results.where(_matchesSelectedCategory).toList();
 
-      if (mounted) {
-        setState(() {
-          _results = filtered;
-          _isLoading = false;
-          if (filtered.isEmpty) {
-            _errorMessage = 'No $_selectedCategory results found for "$query"';
-          }
-        });
-      }
+      setState(() {
+        _results = filtered;
+        _isLoading = false;
+        _isFromCache = _placesService.lastResultFromCache;
+        _cachedAt = _placesService.lastCachedAt;
+        if (filtered.isEmpty) {
+          _errorMessage = 'No $_selectedCategory results found for "$query"';
+        }
+      });
+    } on OsmPlacesCancelledException {
+      return;
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
+      if (!mounted || token.isCancelled) return;
+      setState(() {
+        _isLoading = false;
+        if (!hasInstantCache) {
           _errorMessage = e is OsmPlacesException
               ? e.message
               : 'Unable to reach map servers. Check your connection and tap Retry.';
-        });
-      }
+        }
+      });
     }
   }
 
@@ -592,22 +630,30 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
             runSpacing: 12,
             children: _categories.skip(1).map((category) {
               // Skip "All"
-              return Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: context.colors.cardBackground,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Theme.of(context).dividerColor),
-                ),
-                child: Text(
-                  category,
-                  style: GoogleFonts.inter(
-                    color: context.colors.textSecondary,
-                    fontWeight: FontWeight.w500,
-                    fontSize: 13,
+              return InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () {
+                  setState(() => _selectedCategory = category);
+                  _searchController.text = category;
+                  _performSearch(category);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.colors.cardBackground,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Theme.of(context).dividerColor),
+                  ),
+                  child: Text(
+                    category,
+                    style: GoogleFonts.inter(
+                      color: context.colors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               );
@@ -698,20 +744,59 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
       );
     }
 
-    return DesktopScrollbar(
-      child: ResponsiveGrid.builder(
-        shrinkWrap: false,
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        maxCrossAxisExtent: context.isMobile ? 600 : 460,
-        mainAxisExtent: 98,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 12,
-        itemCount: _results.length,
-        itemBuilder: (context, index) {
-          return _buildResultCard(_results[index]);
-        },
-      ),
+    return Column(
+      children: [
+        if (_isFromCache)
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: context.colors.primary.withValues(alpha: 0.09),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: context.colors.primary.withValues(alpha: 0.25),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.history_toggle_off,
+                    size: 16, color: context.colors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Showing cached search data'
+                    '${_cachedAt != null ? " (${DateTime.now().difference(_cachedAt!).inMinutes <= 0 ? "just now" : "${DateTime.now().difference(_cachedAt!).inMinutes}m ago"})" : ""}.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: context.colors.textPrimary,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _performSearch(_searchController.text),
+                  child: const Text('Refresh'),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: DesktopScrollbar(
+            child: ResponsiveGrid.builder(
+              shrinkWrap: false,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              maxCrossAxisExtent: context.isMobile ? 600 : 460,
+              mainAxisExtent: 98,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 12,
+              itemCount: _results.length,
+              itemBuilder: (context, index) {
+                return _buildResultCard(_results[index]);
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 

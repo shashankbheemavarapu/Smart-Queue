@@ -23,6 +23,7 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
   bool _isLoading = true;
   bool _hasError = false;
   bool _locationDisabled = false;
+  String? _errorMessage;
 
   final OsmPlacesService _placesService = OsmPlacesService();
   List<RestaurantMock> _restaurants = List<RestaurantMock>.from(mockRestaurants);
@@ -102,18 +103,30 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
         return;
       }
       setState(() {
-        _restaurants = List<RestaurantMock>.from(mockRestaurants);
-        _usingDemoFallback = true;
+        _hasError = true;
+        _errorMessage = 'No nearby restaurants were returned for this area.';
         _isLoading = false;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _restaurants = List<RestaurantMock>.from(mockRestaurants);
-        _usingDemoFallback = true;
+        _hasError = true;
+        _errorMessage = e is OsmPlacesException
+            ? e.message
+            : 'Unable to load nearby restaurants. Check your internet connection.';
         _isLoading = false;
       });
     }
+  }
+
+  void _useDemoFallbackRestaurants() {
+    setState(() {
+      _hasError = false;
+      _locationDisabled = false;
+      _usingDemoFallback = true;
+      _restaurants = List<RestaurantMock>.from(mockRestaurants);
+      _isLoading = false;
+    });
   }
 
   void _startCarouselTimer() {
@@ -195,7 +208,10 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
       return _buildShimmerLoading();
     }
     if (_hasError) {
-      return _buildErrorState('Unable to load nearby restaurants.\nPlease check your internet connection.');
+      return _buildErrorState(
+        _errorMessage ??
+            'Unable to load nearby restaurants.\nPlease check your internet connection.',
+      );
     }
     if (_locationDisabled) {
       return _buildErrorState('Enable location access to discover nearby restaurants.');
@@ -235,7 +251,9 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Popular Restaurants Near You',
+                  _usingDemoFallback
+                      ? 'Popular Restaurants (Demo data)'
+                      : 'Popular Restaurants Near You',
                   style: GoogleFonts.poppins(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -618,15 +636,32 @@ class _SmartDiningQueueScreenState extends State<SmartDiningQueueScreen> {
               style: GoogleFonts.poppins(fontSize: 15, color: const Color(0xFF475569), fontWeight: FontWeight.w600, height: 1.5),
             ),
             const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: _startSimulatedLoading,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFF97316),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              ),
-              child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
+              children: [
+                ElevatedButton(
+                  onPressed: _startSimulatedLoading,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFF97316),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  ),
+                  child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                OutlinedButton(
+                  onPressed: _useDemoFallbackRestaurants,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFF97316),
+                    side: const BorderSide(color: Color(0xFFF97316)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                  child: const Text('Browse Demo Reference'),
+                ),
+              ],
             ),
           ],
         ),

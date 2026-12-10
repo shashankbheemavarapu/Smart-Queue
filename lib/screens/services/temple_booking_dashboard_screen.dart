@@ -26,6 +26,7 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
   bool _isLoading = true;
   bool _hasError = false;
   bool _locationDisabled = false;
+  String? _errorMessage;
 
   final OsmPlacesService _placesService = OsmPlacesService();
   List<TempleBookingMock> _temples = List<TempleBookingMock>.from(mockTemples);
@@ -105,18 +106,30 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
         return;
       }
       setState(() {
-        _temples = List<TempleBookingMock>.from(mockTemples);
-        _usingDemoFallback = true;
+        _hasError = true;
+        _errorMessage = 'No temples were returned nearby for this search area.';
         _isLoading = false;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _temples = List<TempleBookingMock>.from(mockTemples);
-        _usingDemoFallback = true;
+        _hasError = true;
+        _errorMessage = e is OsmPlacesException
+            ? e.message
+            : 'Unable to load temple queue information. Please check your connection.';
         _isLoading = false;
       });
     }
+  }
+
+  void _useDemoFallbackTemples() {
+    setState(() {
+      _hasError = false;
+      _locationDisabled = false;
+      _usingDemoFallback = true;
+      _temples = List<TempleBookingMock>.from(mockTemples);
+      _isLoading = false;
+    });
   }
 
   void _startCarouselTimer() {
@@ -193,7 +206,10 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
       return _buildShimmerLoading();
     }
     if (_hasError) {
-      return _buildErrorState('Unable to load temple queue information.\nPlease check your internet connection.');
+      return _buildErrorState(
+        _errorMessage ??
+            'Unable to load temple queue information.\nPlease check your internet connection.',
+      );
     }
     if (_locationDisabled) {
       return _buildErrorState('Enable location access to find nearby temples.');
@@ -589,15 +605,32 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
               style: GoogleFonts.poppins(fontSize: 15, color: context.colors.textSecondary, fontWeight: FontWeight.w600, height: 1.5),
             ),
             const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: _startSimulatedLoading,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFEA580C),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              ),
-              child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
+              children: [
+                ElevatedButton(
+                  onPressed: _startSimulatedLoading,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFEA580C),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  ),
+                  child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                OutlinedButton(
+                  onPressed: _useDemoFallbackTemples,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFEA580C),
+                    side: const BorderSide(color: Color(0xFFEA580C)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                  child: const Text('Browse Demo Reference'),
+                ),
+              ],
             ),
           ],
         ),

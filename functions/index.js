@@ -1,7 +1,15 @@
 const { onRequest } = require("firebase-functions/v2/https");
+const {
+  onDocumentCreated,
+  onDocumentUpdated,
+} = require("firebase-functions/v2/firestore");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const { GoogleGenerativeAI } = require("@google/generative-ai");
+const {
+  buildRuleBasedReply,
+  estimateQueueWaitMinutes,
+} = require("./queue_bot_helpers");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -9,6 +17,26 @@ if (!admin.apps.length) {
 
 // Configure via: firebase functions:secrets:set GEMINI_API_KEY
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
+
+async function sendUserNotification(userId, title, body, data = {}) {
+  if (!userId) return;
+  const userSnap = await admin.firestore().collection("users").doc(userId).get();
+  if (!userSnap.exists) return;
+  const uData = userSnap.data() || {};
+  if (uData.notificationsEnabled === false) return;
+  const tokens = Array.isArray(uData.fcmTokens)
+    ? uData.fcmTokens.filter((t) => typeof t === "string" && t.length > 0)
+    : [];
+  if (tokens.length === 0) return;
+
+  await admin.messaging().sendEachForMulticast({
+    tokens,
+    notification: { title, body },
+    data: Object.fromEntries(
+      Object.entries(data).map(([k, v]) => [k, String(v)])
+    ),
+  });
+}
 
 exports.queueBot = onRequest(
   {
@@ -44,7 +72,7 @@ exports.queueBot = onRequest(
           category: d.category || "Service",
           nowServing: `${d.prefix || "Q"}-${d.nowServingNumber || 0}`,
           waitingCount: waiting,
-          estimatedMinutes: waiting * avg,
+          estimatedMinutes: estimateQueueWaitMinutes(waiting, avg),
         };
       });
     } catch (err) {
@@ -100,28 +128,76 @@ exports.queueBot = onRequest(
   }
 );
 
-function buildRuleBasedReply(message, queues) {
-  const q = message.toLowerCase();
-  if (q.includes("book") || q.includes("how")) {
-    return (
-      "To join a queue or book a slot: open Services, choose Hospital/Temple/Restaurant/Govt Office, pick a venue, and tap Join Queue or Book Appointment.\n\n" +
-      "(Rule-based assistant from QueueBot backend)"
+// Trusted backend notification triggers (deployed only when Cloud Functions / Blaze is enabled).
+exports.onTokenCreatedNotify = onDocumentCreated(
+  "tokens/{tokenId}",
+  async (event) => {
+    const data = event.data?.data();
+    if (!data) return;
+    await sendUserNotification(
+      data.userId,
+      "Queue Token Confirmed",
+      `Token ${data.tokenNumber} issued for ${data.placeName}. Est. wait: ${data.estimatedWaitMinutes || 5} mins.`,
+      { kind: "booking_confirmed", tokenId: event.params.tokenId }
     );
   }
-  if (queues.length > 0) {
-    const sorted = [...queues].sort(
-      (a, b) => a.estimatedMinutes - b.estimatedMinutes
-    );
-    const lines = sorted
-      .slice(0, 3)
-      .map(
-        (item) =>
-          `- ${item.placeName} (${item.category}): ~${item.estimatedMinutes}m wait (${item.waitingCount} waiting, serving ${item.nowServing})`
+);
+
+exports.onTokenUpdatedNotify = onDocumentUpdated(
+  "tokens/{tokenId}",
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after || before.status === after.status) return;
+
+    if (after.status === "serving") {
+      await sendUserNotification(
+        after.userId,
+        "Your Token is Called!",
+        `Proceed to counter for ${after.tokenNumber} at ${after.placeName}.`,
+        { kind: "token_called", tokenId: event.params.tokenId }
       );
-    return (
-      `Live Firestore queues:\n${lines.join("\n")}\n\n` +
-      "(Rule-based assistant from QueueBot backend)"
-    );
+    } else if (after.status === "cancelled") {
+      await sendUserNotification(
+        after.userId,
+        "Token Cancelled",
+        `Token ${after.tokenNumber} at ${after.placeName} has been cancelled.`,
+        { kind: "token_cancelled", tokenId: event.params.tokenId }
+      );
+    }
   }
-  return "No active queues in Firestore yet. Browse Nearby Services to create the first token!";
-}
+);
+
+exports.onQueueAdvanceNotify = onDocumentUpdated(
+  "queues/{placeId}",
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after) return;
+    const prevServing = Number(before.nowServingNumber || 0);
+    const nextServing = Number(after.nowServingNumber || 0);
+    if (nextServing <= prevServing) return;
+
+    const snap = await admin
+      .firestore()
+      .collection("tokens")
+      .where("placeId", "==", event.params.placeId)
+      .where("status", "==", "waiting")
+      .get();
+
+    for (const doc of snap.docs) {
+      const t = doc.data();
+      const ahead = Number(t.positionNumber || 0) - nextServing - 1;
+      if (ahead >= 0 && ahead <= 2) {
+        await sendUserNotification(
+          t.userId,
+          "Turn Approaching!",
+          `Only ${ahead + 1} spot(s) left before ${t.tokenNumber} at ${after.placeName}.`,
+          { kind: "turn_approaching", tokenId: doc.id }
+        );
+      }
+    }
+  }
+);
+
+exports._helpers = { buildRuleBasedReply, estimateQueueWaitMinutes };

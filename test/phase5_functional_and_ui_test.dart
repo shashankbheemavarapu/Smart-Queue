@@ -38,6 +38,40 @@ Position _chennaiPosition() => Position(
   headingAccuracy: 0,
 );
 
+class _FakeAuthService extends AuthService {
+  String? lastEmail;
+  String? lastPassword;
+  int emailSignInCount = 0;
+  int guestSignInCount = 0;
+  FirebaseAuthException? nextError;
+
+  @override
+  Future<UserCredential> signInWithEmail(String email, String password) async {
+    emailSignInCount++;
+    lastEmail = email;
+    lastPassword = password;
+    if (nextError != null) {
+      throw AuthException(
+        AuthService.mapAuthError(nextError!, provider: 'Email/Password'),
+        code: nextError!.code,
+      );
+    }
+    throw UnimplementedError('Test stub does not return UserCredential');
+  }
+
+  @override
+  Future<UserCredential> signInAsGuest() async {
+    guestSignInCount++;
+    if (nextError != null) {
+      throw AuthException(
+        AuthService.mapAuthError(nextError!, provider: 'Anonymous (Guest)'),
+        code: nextError!.code,
+      );
+    }
+    throw UnimplementedError('Test stub does not return UserCredential');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -119,30 +153,95 @@ void main() {
       );
     });
 
-    testWidgets('LoginScreen shows clear notice when DEMO_PASSWORD is absent', (
-      tester,
-    ) async {
-      const configuredDemo = String.fromEnvironment('DEMO_PASSWORD');
-      if (configuredDemo.isNotEmpty) return;
+    testWidgets(
+      'LoginScreen opens runtime demo password dialog without DEMO_PASSWORD and handles errors + guest mode',
+      (tester) async {
+        final fakeAuth = _FakeAuthService();
 
-      await tester.binding.setSurfaceSize(const Size(1280, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.binding.setSurfaceSize(const Size(1280, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      await tester.pumpWidget(
-        MaterialApp(theme: AppTheme.lightTheme, home: const LoginScreen()),
-      );
-      await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: LoginScreen(authService: fakeAuth),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
 
-      final demoBtn = find.text('Try demo account');
-      await tester.ensureVisible(demoBtn);
-      await tester.tap(demoBtn);
-      await tester.pump();
+        // 1. Tap Demo login without DEMO_PASSWORD configured: no config error warning.
+        final demoBtn = find.text('Try demo account');
+        await tester.ensureVisible(demoBtn);
+        await tester.tap(demoBtn);
+        await tester.pump(const Duration(milliseconds: 200));
 
-      expect(
-        find.textContaining('Demo account password is not configured'),
-        findsOneWidget,
-      );
-    });
+        expect(
+          find.textContaining('Demo account password is not configured'),
+          findsNothing,
+        );
+        expect(find.text('Demo Account Sign-In'), findsOneWidget);
+        expect(find.text('demo@smartqueue.app'), findsWidgets);
+
+        // 2. Short password is caught inline in the runtime dialog.
+        final dialogField = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(dialogField, '123');
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Sign In'));
+        await tester.pump();
+        expect(
+          find.text('Password must be at least 6 characters.'),
+          findsOneWidget,
+        );
+
+        // 3. Wrong password surfaces friendly Firebase error message.
+        fakeAuth.nextError = FirebaseAuthException(code: 'wrong-password');
+        await tester.enterText(dialogField, 'runtime-pass-1');
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Sign In'));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(fakeAuth.emailSignInCount, 1);
+        expect(fakeAuth.lastEmail, 'demo@smartqueue.app');
+        expect(fakeAuth.lastPassword, 'runtime-pass-1');
+        expect(
+          find.text('Incorrect email or password. Please check and try again.'),
+          findsOneWidget,
+        );
+
+        // 4. Disabled account and network failure show distinct friendly errors.
+        ScaffoldMessenger.of(
+          tester.element(find.byType(LoginScreen)),
+        ).clearSnackBars();
+        fakeAuth.nextError = FirebaseAuthException(code: 'user-disabled');
+        await tester.tap(find.text('Continue'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.text('This account has been disabled.'),
+          findsOneWidget,
+        );
+
+        ScaffoldMessenger.of(
+          tester.element(find.byType(LoginScreen)),
+        ).clearSnackBars();
+        fakeAuth.nextError = FirebaseAuthException(
+          code: 'network-request-failed',
+        );
+        await tester.tap(find.text('Continue'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.text('Network error. Please check your internet connection.'),
+          findsOneWidget,
+        );
+
+        // 5. Continue as Guest works independently.
+        final guestBtn = find.text('Continue as Guest');
+        await tester.ensureVisible(guestBtn);
+        await tester.tap(guestBtn);
+        await tester.pump();
+        expect(fakeAuth.guestSignInCount, 1);
+      },
+    );
 
     testWidgets(
       'SignupScreen enforces email, password match, and terms checks',

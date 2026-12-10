@@ -11,6 +11,8 @@ class QueueDocumentModel {
   final int nowServingNumber;
   final int waitingCount;
   final int avgServiceMinutes;
+  final String queueStatus; // open | paused | closed
+  final String kitchenStatus; // idle | preparing | ready | served
   final DateTime lastUpdated;
 
   const QueueDocumentModel({
@@ -23,6 +25,8 @@ class QueueDocumentModel {
     required this.nowServingNumber,
     required this.waitingCount,
     required this.avgServiceMinutes,
+    this.queueStatus = 'open',
+    this.kitchenStatus = 'idle',
     required this.lastUpdated,
   });
 
@@ -49,6 +53,8 @@ class QueueDocumentModel {
       nowServingNumber: serving,
       waitingCount: computedWaiting,
       avgServiceMinutes: (data['avgServiceMinutes'] as num?)?.toInt() ?? 5,
+      queueStatus: (data['queueStatus'] as String?) ?? 'open',
+      kitchenStatus: (data['kitchenStatus'] as String?) ?? 'idle',
       lastUpdated:
           (data['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
@@ -66,10 +72,12 @@ class QueueTokenModel {
   final String queueType;
   final String tokenNumber;
   final int positionNumber;
-  final String status; // waiting | serving | completed | cancelled
+  final String status; // waiting | serving | completed | skipped | cancelled
   final int estimatedWaitMinutes;
   final bool isEmergency;
   final String patientName;
+  final String? cancelReason;
+  final String? kitchenStatus;
   final DateTime createdAt;
 
   const QueueTokenModel({
@@ -86,8 +94,12 @@ class QueueTokenModel {
     required this.estimatedWaitMinutes,
     required this.isEmergency,
     required this.patientName,
+    this.cancelReason,
+    this.kitchenStatus,
     required this.createdAt,
   });
+
+  bool get isActive => status == 'waiting' || status == 'serving';
 
   factory QueueTokenModel.fromFirestore(
     Map<String, dynamic> data,
@@ -108,6 +120,8 @@ class QueueTokenModel {
           (data['estimatedWaitMinutes'] as num?)?.toInt() ?? 10,
       isEmergency: (data['isEmergency'] as bool?) ?? false,
       patientName: (data['patientName'] as String?) ?? 'Guest',
+      cancelReason: data['cancelReason'] as String?,
+      kitchenStatus: data['kitchenStatus'] as String?,
       createdAt:
           (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );

@@ -23,6 +23,7 @@ class DynamicBookingService {
     required String phone,
     required DateTime appointmentDate,
     required String appointmentTime,
+    String? serviceType,
   }) {
     return _appointmentRepo.createAppointment(
       placeId: placeId,
@@ -33,6 +34,7 @@ class DynamicBookingService {
       phone: phone,
       appointmentDate: appointmentDate,
       appointmentTime: appointmentTime,
+      serviceType: serviceType,
     );
   }
 

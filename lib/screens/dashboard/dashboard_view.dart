@@ -14,7 +14,9 @@ import 'package:smart_queue/repositories/queue_repository.dart';
 import 'package:smart_queue/services/auth_service.dart';
 import 'package:smart_queue/services/osm_places_service.dart';
 import 'package:smart_queue/models/nearby_place.dart';
+import 'package:smart_queue/screens/services/bus_pass_screen.dart';
 import 'package:smart_queue/screens/services/nearby_hospitals_screen.dart';
+import 'package:smart_queue/screens/services/services_screen.dart';
 import 'package:smart_queue/screens/services/temple_booking_dashboard_screen.dart';
 import 'package:smart_queue/screens/services/smart_dining_queue_screen.dart';
 import 'package:smart_queue/screens/search/search_results_screen.dart';
@@ -409,7 +411,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
-                    Icons.mic_rounded,
+                    Icons.arrow_forward_rounded,
                     color: Color(0xFF2563EB),
                     size: 20,
                   ),
@@ -536,10 +538,12 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                                   ),
                                   child: Row(
                                     children: [
-                                      const Icon(Icons.timer_outlined, color: Colors.white, size: 12),
+                                      const Icon(Icons.location_on_outlined, color: Colors.white, size: 12),
                                       const SizedBox(width: 4),
                                       Text(
-                                        '12 min',
+                                        hospital.avgWaitMinutes > 0
+                                            ? '${hospital.avgWaitMinutes} min'
+                                            : '${hospital.distanceInKm.toStringAsFixed(1)} km',
                                         style: GoogleFonts.inter(
                                           fontSize: 10,
                                           fontWeight: FontWeight.bold,
@@ -689,13 +693,37 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
         title: 'Govt Offices',
         subtitle: 'Civic Queues',
         imageUrl: 'https://images.unsplash.com/photo-1541872703-74c5e44368f9?q=80&w=500&auto=format&fit=crop',
-        onTap: () => _showComingSoon('Govt Offices'),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => Scaffold(
+                backgroundColor: context.colors.background,
+                appBar: AppBar(
+                  title: const Text('Government Offices'),
+                  backgroundColor: context.colors.cardBackground,
+                  foregroundColor: context.colors.textPrimary,
+                  elevation: 0,
+                ),
+                body: ServicesScreen(
+                  currentPosition: _currentPosition,
+                  initialCategory: 'Govt Office',
+                ),
+              ),
+            ),
+          );
+        },
       ),
       _ServiceItem(
         title: 'Bus Pass',
-        subtitle: 'Online Services',
+        subtitle: 'Pass & Renewal',
         imageUrl: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=500&auto=format&fit=crop',
-        onTap: () => _showComingSoon('Bus Pass'),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const BusPassScreen()),
+          );
+        },
       ),
       _ServiceItem(
         title: 'College',
@@ -1394,10 +1422,14 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
   }
 
   Widget _buildDynamicAiRecommendation() {
+    final isLiveQueueBased = _aiRecommendation != null;
     final title = _aiRecommendation?['name']?.toString() ??
         (_nearbyHospitals.isNotEmpty
             ? _nearbyHospitals.first.name
             : 'Nearest Service');
+    final heading = isLiveQueueBased
+        ? 'Smart Queue Pick (Live Data)'
+        : 'Nearest Venue (Distance Heuristic)';
     final message = _aiRecommendation?['reason']?.toString() ??
         (_nearbyHospitals.isNotEmpty
             ? '$title is currently the closest option (${_nearbyHospitals.first.distanceInKm.toStringAsFixed(1)} km away).'
@@ -1443,7 +1475,7 @@ class _DashboardViewState extends State<DashboardView> with TickerProviderStateM
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'AI Recommendation',
+                    heading,
                     style: GoogleFonts.poppins(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,

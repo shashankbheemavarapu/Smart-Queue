@@ -44,6 +44,16 @@ class _DiningQueueConfirmationScreenState
       _errorMessage = null;
     });
     try {
+      final serializedCart = widget.cartItems.map((c) {
+        final item = c['item'] as RestaurantMenuItem;
+        final qty = c['qty'] as int;
+        return <String, dynamic>{
+          'name': item.name,
+          'price': item.price,
+          'qty': qty,
+        };
+      }).toList();
+
       final booking = await _bookingRepo.createBooking(
         placeId: widget.restaurant.id,
         placeName: widget.restaurant.name,
@@ -53,6 +63,7 @@ class _DiningQueueConfirmationScreenState
         timeSlot: 'Next Available',
         partySize: 2,
         amount: widget.totalPrice,
+        cartItems: serializedCart,
       );
       if (!mounted) return;
       setState(() {
@@ -450,6 +461,53 @@ class _DiningQueueConfirmationScreenState
                 ],
               ),
             ),
+            if (booking.cartItems.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: colors.cardBackground,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Theme.of(context).dividerColor),
+                ),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Saved Pre-Order Items',
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...booking.cartItems.map(
+                      (entry) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${entry['name']} x${entry['qty']}',
+                              style: TextStyle(color: colors.textSecondary),
+                            ),
+                            Text(
+                              '₹${((entry['price'] as num? ?? 0) * (entry['qty'] as num? ?? 1)).toInt()}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             Text(
               'Booking & Queue Progress',
@@ -477,9 +535,9 @@ class _DiningQueueConfirmationScreenState
                   ),
                   _statusLine(hasQueueData),
                   _statusStep(
-                    'Live Queue Connected',
+                    'Live Queue & Kitchen Sync',
                     hasQueueData
-                        ? 'Currently serving ${queue.nowServingToken}'
+                        ? 'Serving ${queue.nowServingToken} • Kitchen: ${queue.kitchenStatus.toUpperCase()}'
                         : 'Waiting for restaurant counter update',
                     hasQueueData,
                     const Color(0xFFF97316),
@@ -505,6 +563,53 @@ class _DiningQueueConfirmationScreenState
                 ],
               ),
             ),
+            if (booking.cartItems.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: colors.cardBackground,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Theme.of(context).dividerColor),
+                ),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Saved Pre-Order Items',
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...booking.cartItems.map(
+                      (entry) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${entry['name']} x${entry['qty']}',
+                              style: TextStyle(color: colors.textSecondary),
+                            ),
+                            Text(
+                              '₹${((entry['price'] as num? ?? 0) * (entry['qty'] as num? ?? 1)).toInt()}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,

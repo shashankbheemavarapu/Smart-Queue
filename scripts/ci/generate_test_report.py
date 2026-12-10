@@ -174,11 +174,13 @@ def _classify_flutter_test(suite_path: str, test_name: str) -> str:
         if "breakpoint" in lower_name or "width" in lower_name:
             return "Compatibility Testing"
         return "UIUX Testing"
+    if "staff authorization" in lower_name or "unauthorized" in lower_name:
+        return "Security Testing"
     if "semantics" in lower_name or "accessibility" in lower_name:
         return "Accessibility Testing"
-    if "database" in lower_name or "firestore" in lower_name or "repository" in lower_name:
+    if "database" in lower_name or "firestore" in lower_name or "repository" in lower_name or "cartitems" in lower_name:
         return "Database Testing"
-    if "uiux" in lower_name or "wallet" in lower_name or "profile" in lower_name:
+    if "uiux" in lower_name or "overflow" in lower_name or "wallet" in lower_name or "profile" in lower_name:
         return "UIUX Testing"
     if "regression" in lower_name:
         return "Regression Testing"
@@ -807,6 +809,36 @@ def parse_dast(reports_dir: Path, report: ReportData, default_ts: str) -> None:
 def parse_builds_and_environment_gates(
     reports_dir: Path, report: ReportData, default_ts: str
 ) -> None:
+    fn_status = _read_json(reports_dir / "functions_test_status.json")
+    if fn_status is not None:
+        fn_stat = str(fn_status.get("status", "BLOCKED")).upper()
+        report.records_by_sheet["API Testing"].append(
+            TestRecord(
+                sheet="API Testing",
+                test_id="FN-NODE-001",
+                name="Cloud Functions syntax & QueueBot helper unit tests",
+                status=fn_stat if fn_stat in STATUS_COLORS else "BLOCKED",
+                duration=str(fn_status.get("duration", "N/A")),
+                timestamp=default_ts,
+                notes=str(fn_status.get("notes", "")),
+                source="Node.js (node --test)",
+            )
+        )
+        if fn_stat == "FAIL":
+            report.flutter_test_failures += 1
+            report.defects.append(
+                DefectRecord(
+                    defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                    category="Cloud Functions / API",
+                    severity="HIGH",
+                    source="node --test",
+                    location="functions/",
+                    summary="Cloud Functions syntax or helper test failed",
+                    status="OPEN",
+                    details=str(fn_status.get("notes", "")),
+                )
+            )
+
     build_status = _read_json(reports_dir / "build_status.json") or {}
 
     web = build_status.get("web", {})

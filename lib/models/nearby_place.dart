@@ -67,9 +67,10 @@ class NearbyPlace {
         ? addressParts.join(', ')
         : tags['addr:full'] ?? 'Address unavailable';
 
-    // OSM rarely has ratings; use a plausible mock based on amenity type
-    final double rating = _mockRating(tags);
-    final int ratingsTotal = _mockRatingsTotal(tags);
+    // OSM does not provide crowd ratings; avoid inventing fake star scores.
+    final double rating =
+        double.tryParse(tags['stars']?.toString() ?? '') ?? 0.0;
+    const int ratingsTotal = 0;
 
     // opening_hours tag: we just default to open unless explicitly closed
     final bool openNow = _isOpenNow(tags['opening_hours']);
@@ -91,7 +92,7 @@ class NearbyPlace {
       openNow: openNow,
       category: resolvedCategory,
       imageUrl: null,
-      avgWaitMinutes: 15,
+      avgWaitMinutes: 0,
     );
   }
 
@@ -133,14 +134,112 @@ class NearbyPlace {
       address: json['display_name'] ?? 'Address unavailable',
       latitude: lat,
       longitude: lon,
-      rating: 4.0, // Nominatim has no ratings
+      rating: 0.0, // Nominatim has no ratings
       userRatingsTotal: 0,
       openNow: true,
       category: categoryType,
       imageUrl: null,
-      avgWaitMinutes: 15,
+      avgWaitMinutes: 0,
     );
   }
+
+  /// Parse a Photon GeoJSON feature (real OpenStreetMap POI).
+  factory NearbyPlace.fromPhotonJson(
+      Map<String, dynamic> feature, String categoryType) {
+    final geometry = feature['geometry'] as Map<String, dynamic>? ?? const {};
+    final coords = geometry['coordinates'] as List<dynamic>? ?? const [];
+    final lon = coords.isNotEmpty ? (coords[0] as num?)?.toDouble() ?? 0.0 : 0.0;
+    final lat = coords.length > 1 ? (coords[1] as num?)?.toDouble() ?? 0.0 : 0.0;
+
+    final props = feature['properties'] as Map<String, dynamic>? ?? const {};
+    final name = props['name']?.toString().trim() ?? '';
+    if (name.isEmpty || (lat == 0.0 && lon == 0.0)) {
+      throw Exception('Invalid Photon feature — skipping');
+    }
+
+    final osmType = _nominatimType(props['osm_type']);
+    final osmId = props['osm_id']?.toString() ?? '';
+    final placeId = osmId.isNotEmpty ? '$osmType/$osmId' : 'photon/$name';
+
+    final streetLine = [
+      props['housenumber']?.toString().trim(),
+      props['street']?.toString().trim(),
+    ].whereType<String>().where((s) => s.isNotEmpty).join(' ');
+
+    final addressParts = <String>[
+      if (streetLine.isNotEmpty) streetLine,
+      if ((props['district']?.toString().trim() ?? '').isNotEmpty)
+        props['district'].toString().trim()
+      else if ((props['locality']?.toString().trim() ?? '').isNotEmpty)
+        props['locality'].toString().trim(),
+      if ((props['city']?.toString().trim() ?? '').isNotEmpty)
+        props['city'].toString().trim(),
+      if ((props['state']?.toString().trim() ?? '').isNotEmpty)
+        props['state'].toString().trim(),
+    ];
+
+    final resolvedAddress = addressParts.isNotEmpty
+        ? addressParts.join(', ')
+        : (props['country']?.toString().trim().isNotEmpty == true
+            ? props['country'].toString().trim()
+            : 'OpenStreetMap location');
+
+    final osmKey = props['osm_key']?.toString().toLowerCase() ?? '';
+    final osmVal = props['osm_value']?.toString().toLowerCase() ?? '';
+    final inferredCategory = categoryType == 'All'
+        ? _inferCategoryFromTags({osmKey: osmVal, 'amenity': osmVal})
+        : categoryType;
+
+    return NearbyPlace(
+      placeId: placeId,
+      osmId: osmId.isNotEmpty ? osmId : null,
+      osmType: osmType,
+      name: name,
+      address: resolvedAddress,
+      latitude: lat,
+      longitude: lon,
+      rating: 0.0,
+      userRatingsTotal: 0,
+      openNow: true,
+      category: inferredCategory,
+      imageUrl: null,
+      avgWaitMinutes: 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'placeId': placeId,
+        'osmId': osmId,
+        'osmType': osmType,
+        'name': name,
+        'address': address,
+        'latitude': latitude,
+        'longitude': longitude,
+        'rating': rating,
+        'userRatingsTotal': userRatingsTotal,
+        'openNow': openNow,
+        'category': category,
+        'imageUrl': imageUrl,
+        'avgWaitMinutes': avgWaitMinutes,
+        'distanceInKm': distanceInKm,
+      };
+
+  factory NearbyPlace.fromJson(Map<String, dynamic> json) => NearbyPlace(
+        placeId: json['placeId']?.toString() ?? '',
+        osmId: json['osmId']?.toString(),
+        osmType: json['osmType']?.toString(),
+        name: json['name']?.toString() ?? 'Unknown',
+        address: json['address']?.toString() ?? 'Address unavailable',
+        latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
+        longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+        rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
+        userRatingsTotal: (json['userRatingsTotal'] as num?)?.toInt() ?? 0,
+        openNow: json['openNow'] as bool? ?? true,
+        category: json['category']?.toString() ?? 'Service',
+        imageUrl: json['imageUrl']?.toString(),
+        avgWaitMinutes: (json['avgWaitMinutes'] as num?)?.toInt() ?? 0,
+        distanceInKm: (json['distanceInKm'] as num?)?.toDouble() ?? 0.0,
+      );
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -151,21 +250,6 @@ class NearbyPlace {
     return t?.toString().toLowerCase() ?? 'node';
   }
 
-  static double _mockRating(Map<String, dynamic> tags) {
-    // Hospitals/clinics with emergency services get higher mock ratings
-    if (tags['emergency'] == 'yes') return 4.3;
-    if (tags['healthcare'] == 'hospital') return 4.1;
-    return 3.8;
-  }
-
-  static int _mockRatingsTotal(Map<String, dynamic> tags) {
-    if (tags['beds'] != null) {
-      final beds = int.tryParse(tags['beds'].toString()) ?? 50;
-      return beds * 10; // heuristic: bigger hospital → more reviews
-    }
-    return 120;
-  }
-
   static bool _isOpenNow(String? openingHours) {
     if (openingHours == null) return true;
     if (openingHours.contains('24/7')) return true;
@@ -173,21 +257,16 @@ class NearbyPlace {
     return true;
   }
 
-  /// AI Crowd Estimation Logic — time-of-day heuristic.
+  /// Simple time-of-day crowd heuristic (NOT an ML prediction).
   String get estimatedCrowdLevel {
     final int hour = DateTime.now().hour;
     if (!openNow) return 'Closed';
-    double timeModifier = 1.0;
-    if (hour >= 8 && hour <= 11) {
-      timeModifier = 1.2;
-    } else if (hour >= 18 && hour <= 21) {
-      timeModifier = 1.5;
-    } else if (hour >= 13 && hour <= 15) {
-      timeModifier = 0.8;
+    if ((hour >= 9 && hour <= 11) || (hour >= 18 && hour <= 20)) {
+      return 'Peak Hours (Est.)';
     }
-    final double estimatedCount = userRatingsTotal * timeModifier;
-    if (estimatedCount < 500) return 'Low';
-    if (estimatedCount < 2000) return 'Medium';
-    return 'High';
+    if (hour >= 13 && hour <= 15) {
+      return 'Low Hours (Est.)';
+    }
+    return 'Moderate Hours (Est.)';
   }
 }

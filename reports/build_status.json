@@ -1,12 +1,12 @@
 ﻿{
     "android":  {
-                    "duration":  "0.00s",
+                    "duration":  "499.9s",
                     "status":  "BLOCKED",
-                    "notes":  "Android APK build not executed in local Windows verification pass (handled by GitHub Actions when GOOGLE_SERVICES_JSON_BASE64 is configured)."
+                    "notes":  "Local Windows build hit [CXX1101] incomplete NDK 28.2.13676358 (missing source.properties) and low C: disk space (~0.43 GB); release keystore also unconfigured."
                 },
     "web":  {
-                "duration":  "77.82s",
+                "duration":  "67s",
                 "status":  "PASS",
-                "notes":  "Flutter web release build succeeded (build/web)."
+                "notes":  "flutter build web --release --no-pub succeeded cleanly (build/web); Wasm dry run succeeded."
             }
 }

@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -8,6 +9,7 @@ import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/models/nearby_place.dart';
 import 'package:smart_queue/models/place_details.dart';
 import 'package:smart_queue/models/distance_info.dart';
+import 'package:smart_queue/services/api_service.dart';
 import 'package:smart_queue/services/osm_places_service.dart';
 import 'package:smart_queue/screens/services/appointment_booking_screen.dart';
 
@@ -25,12 +27,94 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
   PlaceDetails? _details;
   DistanceInfo? _distance;
   bool _isLoading = true;
+  bool _isBookmarked = false;
   String? _errorMessage;
+  String _selectedCivicService = 'General Civic Desk';
+
+  static const Map<String, List<String>> _civicServiceChecklists = {
+    'General Civic Desk': [
+      'Original Government Photo ID (Aadhaar / Voter ID / PAN)',
+      'Application Reference Slip or Appointment Confirmation',
+    ],
+    'RTO / Driving License': [
+      'Original Aadhaar / Address Proof & Age Proof',
+      'Form 1A Medical Certificate (if applicable)',
+      'Parivahan Application Number & Fee Receipt',
+    ],
+    'Passport / Verification': [
+      'Passport Appointment Receipt (ARN)',
+      'Original Photo ID & Address Proof',
+      'Birth / Education Proof (Original + Self-attested copy)',
+    ],
+    'Revenue / Certificate Desk': [
+      'Original Photo ID & Residence Proof',
+      'Signed Affidavit / Supporting Certificate Application',
+    ],
+  };
+
+  bool get _isGovtOrTransitOffice {
+    final c = widget.place.category.toLowerCase();
+    return c.contains('govt') ||
+        c.contains('government') ||
+        c.contains('bus');
+  }
+
+  IconData get _categoryIcon {
+    final c = widget.place.category.toLowerCase();
+    if (c.contains('govt') || c.contains('government')) {
+      return FontAwesomeIcons.landmark;
+    }
+    if (c.contains('bus')) return FontAwesomeIcons.bus;
+    if (c.contains('temple') || c.contains('worship')) {
+      return FontAwesomeIcons.gopuram;
+    }
+    if (c.contains('restaurant') || c.contains('dining')) {
+      return FontAwesomeIcons.utensils;
+    }
+    return FontAwesomeIcons.hospital;
+  }
 
   @override
   void initState() {
     super.initState();
     _fetchDetails();
+    _loadBookmarkState();
+  }
+
+  Future<void> _loadBookmarkState() async {
+    if (Firebase.apps.isEmpty) return;
+    try {
+      final saved = await ApiService.getSavedServices();
+      if (!mounted) return;
+      final isSaved =
+          saved.any((item) => item['placeId'] == widget.place.placeId);
+      setState(() => _isBookmarked = isSaved);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleBookmark() async {
+    final nextVal = !_isBookmarked;
+    setState(() => _isBookmarked = nextVal);
+    try {
+      await ApiService.toggleSavedPlace(widget.place, save: nextVal);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextVal ? 'Saved to favourites.' : 'Removed from favourites.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isBookmarked = !nextVal);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save favourite: $e'),
+          backgroundColor: context.colors.error,
+        ),
+      );
+    }
   }
 
   @override
@@ -128,6 +212,10 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
                   _buildActionButtons(),
                   const SizedBox(height: 24),
                   _buildDistanceInfo(),
+                  if (_isGovtOrTransitOffice) ...[
+                    const SizedBox(height: 24),
+                    _buildCivicServiceSelector(),
+                  ],
                   const SizedBox(height: 24),
                   _buildContactInfo(),
                   const SizedBox(height: 32),
@@ -156,6 +244,11 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
                 MaterialPageRoute(
                   builder: (_) => AppointmentBookingScreen(
                     place: PlaceDetails.fromNearbyPlace(widget.place),
+                    serviceType:
+                        _isGovtOrTransitOffice ? _selectedCivicService : null,
+                    documentChecklist: _isGovtOrTransitOffice
+                        ? _civicServiceChecklists[_selectedCivicService]
+                        : null,
                   ),
                 ),
               );
@@ -182,6 +275,16 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
       pinned: true,
       backgroundColor: context.colors.primary,
       iconTheme: const IconThemeData(color: Colors.white),
+      actions: [
+        IconButton(
+          onPressed: _toggleBookmark,
+          tooltip: 'Save Favourite',
+          icon: Icon(
+            _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
+            color: Colors.white,
+          ),
+        ),
+      ],
       flexibleSpace: FlexibleSpaceBar(
         background: Container(
           decoration: BoxDecoration(
@@ -195,7 +298,7 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
             ),
           ),
           child: Center(
-            child: FaIcon(FontAwesomeIcons.hospital,
+            child: FaIcon(_categoryIcon,
                 size: 72, color: Colors.white.withValues(alpha: 0.35)),
           ),
         ),
@@ -241,10 +344,16 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
           children: [
             Icon(Icons.star, color: Colors.orange[400], size: 20),
             const SizedBox(width: 4),
-            Text('${_details!.rating}',
+            Text(
+                _details!.rating > 0
+                    ? _details!.rating.toStringAsFixed(1)
+                    : 'OSM',
                 style: const TextStyle(
                     fontWeight: FontWeight.bold, fontSize: 15)),
-            Text(' (${_details!.userRatingsTotal} reviews)',
+            Text(
+                _details!.userRatingsTotal > 0
+                    ? ' (${_details!.userRatingsTotal} reviews)'
+                    : ' (OpenStreetMap)',
                 style:
                     TextStyle(color: Colors.grey[600], fontSize: 14)),
             const SizedBox(width: 12),
@@ -351,6 +460,81 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
     );
   }
 
+  Widget _buildCivicServiceSelector() {
+    final docs =
+        _civicServiceChecklists[_selectedCivicService] ?? const <String>[];
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.colors.cardBackground,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Select Service Desk & Checklist',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: context.colors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _civicServiceChecklists.keys.map((svc) {
+              final selected = _selectedCivicService == svc;
+              return ChoiceChip(
+                label: Text(svc),
+                selected: selected,
+                onSelected: (_) =>
+                    setState(() => _selectedCivicService = svc),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Required Documents',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              color: context.colors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          ...docs.map(
+            (doc) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.check_circle_outline,
+                    size: 16,
+                    color: context.colors.success,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      doc,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: context.colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildContactInfo() {
     return Column(
       children: [
@@ -410,7 +594,7 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
                             blurRadius: 10)
                       ],
                     ),
-                    child: const Icon(FontAwesomeIcons.hospital,
+                    child: FaIcon(_categoryIcon,
                         color: Colors.white, size: 18),
                   ),
                 ),

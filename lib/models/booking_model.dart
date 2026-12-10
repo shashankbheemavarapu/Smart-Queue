@@ -14,6 +14,7 @@ class BookingModel {
   final String tokenNumber;
   final String status; // 'confirmed' | 'cancelled'
   final double amount;
+  final List<Map<String, dynamic>> cartItems;
   final DateTime createdAt;
 
   const BookingModel({
@@ -29,6 +30,7 @@ class BookingModel {
     required this.tokenNumber,
     required this.status,
     required this.amount,
+    this.cartItems = const [],
     required this.createdAt,
   });
 
@@ -36,6 +38,14 @@ class BookingModel {
     Map<String, dynamic> data,
     String id,
   ) {
+    final rawCart = data['cartItems'];
+    final parsedCart = rawCart is List
+        ? rawCart
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : const <Map<String, dynamic>>[];
+
     return BookingModel(
       bookingId: id,
       userId: (data['userId'] as String?) ?? '',
@@ -50,6 +60,7 @@ class BookingModel {
       tokenNumber: (data['tokenNumber'] as String?) ?? '',
       status: (data['status'] as String?) ?? 'confirmed',
       amount: (data['amount'] as num?)?.toDouble() ?? 0.0,
+      cartItems: parsedCart,
       createdAt:
           (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
@@ -68,6 +79,7 @@ class BookingModel {
       'tokenNumber': tokenNumber,
       'status': status,
       'amount': amount,
+      if (cartItems.isNotEmpty) 'cartItems': cartItems,
       'createdAt': FieldValue.serverTimestamp(),
     };
   }

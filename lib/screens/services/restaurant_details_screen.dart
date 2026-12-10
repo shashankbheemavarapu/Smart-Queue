@@ -1,12 +1,15 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/responsive/breakpoints.dart';
 import '../../core/responsive/responsive_layout.dart';
+import '../../models/nearby_place.dart';
 import '../../models/restaurant_mock.dart';
 import '../../repositories/booking_repository.dart';
 import '../../repositories/queue_repository.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_colors.dart';
 import 'restaurant_menu_screen.dart';
 
@@ -142,6 +145,83 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
   bool _isBookmarked = false;
   bool _isJoining = false;
   bool _isReserving = false;
+  String _selectedTableType = '2-Seater';
+  int _partySize = 2;
+  String _selectedTimeSlot = 'Next Available';
+
+  static const List<String> _tableOptions = [
+    '2-Seater',
+    '4-Seater',
+    'Family Table',
+    'Party Hall',
+  ];
+
+  static const List<String> _slotOptions = [
+    'Next Available',
+    '12:30 PM',
+    '01:30 PM',
+    '07:30 PM',
+    '08:30 PM',
+    '09:30 PM',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBookmarkState();
+  }
+
+  NearbyPlace get _asNearbyPlace => NearbyPlace(
+        placeId: widget.restaurant.id,
+        name: widget.restaurant.name,
+        address: widget.restaurant.location,
+        latitude: 0,
+        longitude: 0,
+        rating: widget.restaurant.rating,
+        userRatingsTotal: 0,
+        openNow: true,
+        category: 'Restaurant',
+        imageUrl: widget.restaurant.imageUrl,
+        avgWaitMinutes: widget.restaurant.waitTimeMinutes,
+      );
+
+  Future<void> _loadBookmarkState() async {
+    if (Firebase.apps.isEmpty) return;
+    try {
+      final saved = await ApiService.getSavedServices();
+      if (!mounted) return;
+      final isSaved =
+          saved.any((item) => item['placeId'] == widget.restaurant.id);
+      setState(() => _isBookmarked = isSaved);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleBookmark() async {
+    final nextVal = !_isBookmarked;
+    setState(() => _isBookmarked = nextVal);
+    try {
+      await ApiService.toggleSavedPlace(_asNearbyPlace, save: nextVal);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextVal
+                ? 'Restaurant saved to favourites.'
+                : 'Removed from favourites.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isBookmarked = !nextVal);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update favourite: $e'),
+          backgroundColor: context.colors.error,
+        ),
+      );
+    }
+  }
 
   Future<void> _joinQueueFlow() async {
     setState(() => _isJoining = true);
@@ -180,10 +260,10 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
         placeId: widget.restaurant.id,
         placeName: widget.restaurant.name,
         bookingType: 'restaurant_table',
-        tierOrTable: 'Table for 2',
+        tierOrTable: _selectedTableType,
         bookingDate: DateTime.now(),
-        timeSlot: 'Next Available',
-        partySize: 2,
+        timeSlot: _selectedTimeSlot,
+        partySize: _partySize,
       );
       if (!mounted) return;
       setState(() => _isReserving = false);
@@ -245,7 +325,7 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
                     ? const Color(0xFFF97316)
                     : context.colors.textPrimary,
               ),
-              onPressed: () => setState(() => _isBookmarked = !_isBookmarked),
+              onPressed: _toggleBookmark,
             ),
           ],
         ),
@@ -336,7 +416,7 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
                 ),
                 actions: [
                   GestureDetector(
-                    onTap: () => setState(() => _isBookmarked = !_isBookmarked),
+                    onTap: _toggleBookmark,
                     child: Container(
                       margin: const EdgeInsets.all(8),
                       decoration: const BoxDecoration(
@@ -564,7 +644,7 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Today\'s Dining Availability',
+                  'Table Selection & Reference Status',
                   style: GoogleFonts.poppins(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -572,7 +652,103 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
                   ),
                 ),
               ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF97316).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Text(
+                  'Reference Guide',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFEA580C),
+                  ),
+                ),
+              ),
             ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Choose Table & Party Size',
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: context.colors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _tableOptions.map((tbl) {
+              final selected = _selectedTableType == tbl;
+              return ChoiceChip(
+                label: Text(tbl),
+                selected: selected,
+                selectedColor: const Color(0xFFEA580C),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : context.colors.textPrimary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+                onSelected: (_) => setState(() => _selectedTableType = tbl),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              Text(
+                'Party Size:',
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: context.colors.textPrimary,
+                ),
+              ),
+              IconButton(
+                onPressed: _partySize > 1
+                    ? () => setState(() => _partySize--)
+                    : null,
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+              Text(
+                '$_partySize',
+                style: GoogleFonts.poppins(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: context.colors.textPrimary,
+                ),
+              ),
+              IconButton(
+                onPressed: _partySize < 12
+                    ? () => setState(() => _partySize++)
+                    : null,
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _slotOptions.map((slot) {
+              final selected = _selectedTimeSlot == slot;
+              return ChoiceChip(
+                label: Text(slot),
+                selected: selected,
+                selectedColor: const Color(0xFFEA580C),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : context.colors.textPrimary,
+                  fontSize: 12,
+                ),
+                onSelected: (_) => setState(() => _selectedTimeSlot = slot),
+              );
+            }).toList(),
           ),
           const SizedBox(height: 16),
           _tableRow(

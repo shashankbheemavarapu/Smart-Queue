@@ -2,11 +2,19 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:smart_queue/core/responsive/breakpoints.dart';
 import 'package:smart_queue/core/responsive/responsive_layout.dart';
 import 'package:smart_queue/main.dart' show AuthGate;
+import 'package:smart_queue/models/nearby_place.dart';
+import 'package:smart_queue/repositories/appointment_repository.dart';
+import 'package:smart_queue/repositories/booking_repository.dart';
+import 'package:smart_queue/repositories/queue_repository.dart';
 import 'package:smart_queue/screens/services/digital_smart_token_wallet_screen.dart';
+import 'package:smart_queue/screens/services/hospital_details_screen.dart';
+import 'package:smart_queue/screens/services/place_details_screen.dart';
+import 'package:smart_queue/screens/staff/staff_queue_console_screen.dart';
 import 'package:smart_queue/services/api_service.dart';
 import 'package:smart_queue/services/auth_service.dart';
 import 'package:smart_queue/theme/app_colors.dart';
@@ -494,9 +502,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
               _buildListTile(
                 context,
                 FontAwesomeIcons.clockRotateLeft,
-                'Queue Activity History',
-                subtitle: 'View past tokens & appointments',
+                'Queue & Booking History',
+                subtitle: 'View and cancel active tokens & bookings',
                 onTap: _showQueueHistorySheet,
+              ),
+              StreamBuilder<bool>(
+                stream: _authService.watchIsStaff(),
+                builder: (context, staffSnap) {
+                  if (staffSnap.data != true) return const SizedBox.shrink();
+                  return Column(
+                    children: [
+                      _buildDivider(),
+                      _buildListTile(
+                        context,
+                        FontAwesomeIcons.userShield,
+                        'Staff Queue Console',
+                        subtitle: 'Call next tokens & manage active queues',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const StaffQueueConsoleScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  );
+                },
               ),
               _buildDivider(),
               _buildListTile(
@@ -683,7 +716,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               style: TextStyle(fontSize: 12, color: colors.textSecondary),
             )
           : null,
-      trailing: trailingWidget ??
+      trailing:
+          trailingWidget ??
           (onTap != null
               ? Icon(
                   FontAwesomeIcons.chevronRight,
@@ -716,103 +750,267 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // ── Queue History Sheet ────────────────────────────────────────────────────
-  void _showQueueHistorySheet() async {
-    final history = await ApiService.getUserQueueHistory();
+  // ── Unified Queue & Booking History Sheet (with real cancellations) ────────
+  Future<List<Map<String, dynamic>>> _loadUnifiedHistory() async {
+    final queueRepo = QueueRepository();
+    final apptRepo = AppointmentRepository();
+    final bookingRepo = BookingRepository();
 
+    final results = await Future.wait([
+      queueRepo.watchMyTokens().first,
+      apptRepo.watchMyAppointments().first,
+      bookingRepo.watchMyBookings().first,
+    ]);
+
+    final tokens = results[0] as List;
+    final appointments = results[1] as List;
+    final bookings = results[2] as List;
+
+    final entries = <Map<String, dynamic>>[];
+    for (final t in tokens) {
+      entries.add({
+        'kind': 'token',
+        'id': t.tokenId,
+        'title': t.placeName,
+        'category': t.category,
+        'status': t.status.toUpperCase(),
+        'cancellable': t.isActive,
+        'token_number': t.tokenNumber,
+        'subtitle':
+            '${t.queueType} • ${DateFormat('MMM d, h:mm a').format(t.createdAt)}',
+        'sortDate': t.createdAt,
+      });
+    }
+    for (final a in appointments) {
+      final isConfirmed = a.bookingStatus.toLowerCase() != 'cancelled';
+      entries.add({
+        'kind': 'appointment',
+        'id': a.appointmentId,
+        'title': a.placeName,
+        'category': a.category,
+        'status': a.bookingStatus.toUpperCase(),
+        'cancellable': isConfirmed,
+        'token_number': a.tokenNumber,
+        'subtitle':
+            'Appointment • ${DateFormat('MMM d').format(a.appointmentDate)} ${a.appointmentTime}',
+        'sortDate': a.createdAt,
+      });
+    }
+    for (final b in bookings) {
+      final isConfirmed = b.status.toLowerCase() != 'cancelled';
+      entries.add({
+        'kind': 'booking',
+        'id': b.bookingId,
+        'title': b.placeName,
+        'category': b.bookingType == 'temple_darshan' ? 'Temple' : 'Restaurant',
+        'status': b.status.toUpperCase(),
+        'cancellable': isConfirmed,
+        'token_number': b.tokenNumber,
+        'subtitle':
+            '${b.tierOrTable} • ${DateFormat('MMM d').format(b.bookingDate)} ${b.timeSlot}',
+        'sortDate': b.createdAt,
+      });
+    }
+
+    entries.sort(
+      (a, b) =>
+          (b['sortDate'] as DateTime).compareTo(a['sortDate'] as DateTime),
+    );
+    return entries;
+  }
+
+  Future<void> _showQueueHistorySheet() async {
+    var history = await _loadUnifiedHistory();
     if (!mounted) return;
 
     showAdaptiveSheet(
       context: context,
-      builder: (context) {
-        return Container(
-          height: MediaQuery.of(context).size.height * 0.65,
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Queue Activity History',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      builder: (sheetContext) {
+        bool busy = false;
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            Future<void> handleCancel(Map<String, dynamic> item) async {
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (dCtx) => AlertDialog(
+                  title: Text('Cancel ${item['token_number']}?'),
+                  content: Text(
+                    'Cancel this ${item['kind']} at ${item['title']} and update the live queue?',
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dCtx, false),
+                      child: const Text('Keep'),
+                    ),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.pop(dCtx, true),
+                      child: const Text('Confirm Cancel'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirm != true) return;
+              setSheetState(() => busy = true);
+              try {
+                final id = item['id'] as String;
+                switch (item['kind']) {
+                  case 'appointment':
+                    await AppointmentRepository().cancelAppointment(id);
+                    break;
+                  case 'booking':
+                    await BookingRepository().cancelBooking(id);
+                    break;
+                  default:
+                    await QueueRepository().cancelToken(id);
+                }
+                history = await _loadUnifiedHistory();
+                if (!mounted) return;
+                setSheetState(() => busy = false);
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text('Cancelled ${item['token_number']}.'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+                _fetchProfile();
+              } catch (e) {
+                setSheetState(() => busy = false);
+                if (!mounted) return;
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text('Cancellation failed: $e'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              }
+            }
+
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.7,
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Queue & Booking History',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(sheetContext),
+                      ),
+                    ],
+                  ),
+                  const Divider(),
+                  if (busy) const LinearProgressIndicator(),
+                  Expanded(
+                    child: history.isEmpty
+                        ? const Center(
+                            child: Text('No queue or booking history yet.'),
+                          )
+                        : ListView.builder(
+                            itemCount: history.length,
+                            itemBuilder: (context, index) {
+                              final item = history[index];
+                              final active = item['cancellable'] == true;
+                              return Card(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                  child: ListTile(
+                                    leading: CircleAvatar(
+                                      backgroundColor: active
+                                          ? Colors.green.withOpacity(0.2)
+                                          : Colors.grey.withOpacity(0.2),
+                                      child: Icon(
+                                        item['category'] == 'Hospital'
+                                            ? Icons.local_hospital
+                                            : item['category'] == 'Restaurant'
+                                            ? Icons.restaurant
+                                            : Icons.confirmation_number,
+                                        color: active
+                                            ? Colors.green
+                                            : Colors.grey,
+                                        size: 20,
+                                      ),
+                                    ),
+                                    title: Text(
+                                      item['title'] ?? 'Queue Entry',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      '${item['subtitle']} • ${item['status']}',
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: active
+                                                ? Colors.green
+                                                : Theme.of(
+                                                    context,
+                                                  ).dividerColor,
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            item['token_number'] ?? 'Q-1',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              color: active
+                                                  ? Colors.white
+                                                  : context.colors.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        if (active) ...[
+                                          const SizedBox(width: 8),
+                                          IconButton(
+                                            tooltip: 'Cancel',
+                                            onPressed: busy
+                                                ? null
+                                                : () => handleCancel(item),
+                                            icon: const Icon(
+                                              Icons.cancel_outlined,
+                                              color: Colors.redAccent,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                   ),
                 ],
               ),
-              const Divider(),
-              Expanded(
-                child: history.isEmpty
-                    ? const Center(
-                        child: Text('No queue activity recorded yet.'),
-                      )
-                    : ListView.builder(
-                        itemCount: history.length,
-                        itemBuilder: (context, index) {
-                          final item = history[index];
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor: item['status'] == 'ACTIVE'
-                                    ? Colors.green.withOpacity(0.2)
-                                    : Colors.blue.withOpacity(0.2),
-                                child: Icon(
-                                  item['category'] == 'Hospital'
-                                      ? Icons.local_hospital
-                                      : item['category'] == 'Dining'
-                                      ? Icons.restaurant
-                                      : Icons.account_balance,
-                                  color: item['status'] == 'ACTIVE'
-                                      ? Colors.green
-                                      : Colors.blue,
-                                  size: 20,
-                                ),
-                              ),
-                              title: Text(
-                                item['title'] ?? 'Queue Entry',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${item['date_str']} • Wait: ${item['wait_time']}',
-                              ),
-                              trailing: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: item['status'] == 'ACTIVE'
-                                      ? Colors.green
-                                      : Theme.of(context).dividerColor,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  item['token_number'] ?? 'T-01',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: item['status'] == 'ACTIVE'
-                                        ? Colors.white
-                                        : context.colors.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -820,94 +1018,143 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ── Saved Services Sheet ───────────────────────────────────────────────────
   void _showSavedServicesSheet() async {
-    final services = await ApiService.getSavedServices();
+    var services = await ApiService.getSavedServices();
 
     if (!mounted) return;
 
     showAdaptiveSheet(
       context: context,
-      builder: (context) {
-        return Container(
-          height: MediaQuery.of(context).size.height * 0.65,
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.65,
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Saved Hospitals & Places',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Saved Hospitals & Places',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(sheetCtx),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context),
+                  const Divider(),
+                  Expanded(
+                    child: services.isEmpty
+                        ? const Center(child: Text('No saved places found.'))
+                        : ListView.builder(
+                            itemCount: services.length,
+                            itemBuilder: (context, index) {
+                              final item = services[index];
+                              final cat = (item['category'] ?? 'Service').toString();
+                              final place = NearbyPlace(
+                                placeId: (item['placeId'] ?? item['docId'] ?? 'saved_$index').toString(),
+                                name: (item['title'] ?? 'Place').toString(),
+                                address: (item['subtitle'] ?? 'Location').toString(),
+                                latitude: 0,
+                                longitude: 0,
+                                rating: 0,
+                                userRatingsTotal: 0,
+                                openNow: true,
+                                category: cat,
+                                imageUrl: item['image_url']?.toString(),
+                              );
+                              return Card(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: ListTile(
+                                  onTap: () {
+                                    Navigator.pop(sheetCtx);
+                                    Navigator.push(
+                                      this.context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            cat.toLowerCase().contains('hospital')
+                                                ? HospitalDetailsScreen(place: place)
+                                                : PlaceDetailsScreen(place: place),
+                                      ),
+                                    );
+                                  },
+                                  leading: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: (item['image_url'] != null &&
+                                            item['image_url'].toString().isNotEmpty)
+                                        ? Image.network(
+                                            item['image_url'].toString(),
+                                            width: 48,
+                                            height: 48,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) => Container(
+                                              width: 48,
+                                              height: 48,
+                                              color: context.colors.iceBlue,
+                                              child: Icon(
+                                                Icons.location_city_rounded,
+                                                color: context.colors.primary,
+                                              ),
+                                            ),
+                                          )
+                                        : Container(
+                                            width: 48,
+                                            height: 48,
+                                            color: context.colors.iceBlue,
+                                            child: Icon(
+                                              Icons.location_city_rounded,
+                                              color: context.colors.primary,
+                                            ),
+                                          ),
+                                  ),
+                                  title: Text(
+                                    item['title'] ?? 'Place',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  subtitle: Text(item['subtitle'] ?? 'Location'),
+                                  trailing: IconButton(
+                                    tooltip: 'Remove bookmark',
+                                    icon: const Icon(
+                                      Icons.bookmark_remove_outlined,
+                                      color: Colors.blue,
+                                    ),
+                                    onPressed: () async {
+                                      try {
+                                        final docId = (item['docId'] ?? item['placeId']).toString();
+                                        await ApiService.removeSavedPlaceById(docId);
+                                        services = await ApiService.getSavedServices();
+                                        if (!mounted) return;
+                                        setSheetState(() {});
+                                        _fetchProfile();
+                                      } catch (e) {
+                                        if (!mounted) return;
+                                        ScaffoldMessenger.of(this.context).showSnackBar(
+                                          SnackBar(content: Text('Failed to remove: $e')),
+                                        );
+                                      }
+                                    },
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                   ),
                 ],
               ),
-              const Divider(),
-              Expanded(
-                child: services.isEmpty
-                    ? const Center(child: Text('No saved places found.'))
-                    : ListView.builder(
-                        itemCount: services.length,
-                        itemBuilder: (context, index) {
-                          final item = services[index];
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: ListTile(
-                              leading: ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child:
-                                    (item['image_url'] != null &&
-                                        item['image_url'].toString().isNotEmpty)
-                                    ? Image.network(
-                                        item['image_url'].toString(),
-                                        width: 48,
-                                        height: 48,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => Container(
-                                          width: 48,
-                                          height: 48,
-                                          color: context.colors.iceBlue,
-                                          child: Icon(
-                                            Icons.location_city_rounded,
-                                            color: context.colors.primary,
-                                          ),
-                                        ),
-                                      )
-                                    : Container(
-                                        width: 48,
-                                        height: 48,
-                                        color: context.colors.iceBlue,
-                                        child: Icon(
-                                          Icons.location_city_rounded,
-                                          color: context.colors.primary,
-                                        ),
-                                      ),
-                              ),
-                              title: Text(
-                                item['title'] ?? 'Place',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              subtitle: Text(item['subtitle'] ?? 'Location'),
-                              trailing: const Icon(
-                                Icons.bookmark,
-                                color: Colors.blue,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );

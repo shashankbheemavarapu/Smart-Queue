@@ -9,17 +9,49 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Users can read/write only their own profile document and saved places.
+    // Staff authorization is derived strictly from trusted Admin-assigned
+    // Custom Claims (`staff: true`) or server-only `staff_users/{uid}` docs.
+    function isStaff() {
+      return isSignedIn() && (
+        request.auth.token.staff == true ||
+        (exists(/databases/$(database)/documents/staff_users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/staff_users/$(request.auth.uid)).data.active == true)
+      );
+    }
+
+    // Users can read/write only their own profile doc, never privilege/role fields.
     match /users/{userId} {
-      allow read, write: if isOwner(userId);
+      allow read: if isOwner(userId) || isStaff();
+
+      allow create: if isOwner(userId)
+        && !request.resource.data.keys().hasAny([
+             'role', 'isStaff', 'staff', 'admin', 'isAdmin'
+           ]);
+
+      allow update: if isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+             'role', 'isStaff', 'staff', 'admin', 'isAdmin'
+           ]);
+
+      allow delete: if false;
 
       match /saved_places/{placeId} {
         allow read, write: if isOwner(userId);
       }
+
+      match /bus_pass_reminders/{reminderId} {
+        allow read, write: if isOwner(userId);
+      }
     }
 
-    // Any signed-in user can read live queues; counters only increment atomically
-    // alongside a newly issued token in the same transaction.
+    // Staff registry: readable by owner or verified staff; NEVER writable from client.
+    match /staff_users/{userId} {
+      allow read: if isOwner(userId) || isStaff();
+      allow write: if false;
+    }
+
+    // Live queues: readable by any signed-in user; counters only change via atomic
+    // join (+1), verified owner token cancel (-1), or trusted staff operations.
     match /queues/{placeId} {
       allow read: if isSignedIn();
 
@@ -28,30 +60,102 @@ service cloud.firestore {
         && request.resource.data.lastIssuedNumber == 1
         && request.resource.data.nowServingNumber == 0
         && request.resource.data.waitingCount == 1
+        && request.resource.data.get('queueStatus', 'open') == 'open'
         && request.resource.data.updatedAt == request.time;
 
-      allow update: if isSignedIn()
-        && resource.data.lastIssuedNumber is int
-        && resource.data.waitingCount is int
-        && resource.data.nowServingNumber is int
-        && request.resource.data.lastIssuedNumber == resource.data.lastIssuedNumber + 1
-        && request.resource.data.waitingCount == resource.data.waitingCount + 1
-        && request.resource.data.nowServingNumber == resource.data.nowServingNumber
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['lastIssuedNumber', 'waitingCount', 'updatedAt']);
+      allow update: if (
+        // 1. Atomic queue join by any signed-in user while queue is open
+        (isSignedIn()
+          && resource.data.get('queueStatus', 'open') == 'open'
+          && resource.data.lastIssuedNumber is int
+          && resource.data.waitingCount is int
+          && resource.data.nowServingNumber is int
+          && request.resource.data.lastIssuedNumber == resource.data.lastIssuedNumber + 1
+          && request.resource.data.waitingCount == resource.data.waitingCount + 1
+          && request.resource.data.nowServingNumber == resource.data.nowServingNumber
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['lastIssuedNumber', 'waitingCount', 'updatedAt']))
+        ||
+        // 2. Atomic waitingCount decrement verified against caller's cancelled token
+        (isSignedIn()
+          && resource.data.lastIssuedNumber is int
+          && resource.data.waitingCount is int
+          && resource.data.nowServingNumber is int
+          && resource.data.waitingCount >= 1
+          && request.resource.data.waitingCount == resource.data.waitingCount - 1
+          && request.resource.data.lastIssuedNumber == resource.data.lastIssuedNumber
+          && request.resource.data.nowServingNumber == resource.data.nowServingNumber
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['waitingCount', 'lastCancelledTokenId', 'updatedAt'])
+          && request.resource.data.lastCancelledTokenId is string
+          && get(/databases/$(database)/documents/tokens/$(request.resource.data.lastCancelledTokenId)).data.userId == request.auth.uid
+          && get(/databases/$(database)/documents/tokens/$(request.resource.data.lastCancelledTokenId)).data.placeId == placeId
+          && get(/databases/$(database)/documents/tokens/$(request.resource.data.lastCancelledTokenId)).data.status in ['waiting', 'serving']
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.lastCancelledTokenId)).data.status == 'cancelled')
+        ||
+        // 3. Trusted staff controls: advance nowServing, update waitingCount/status/kitchen
+        (isStaff()
+          && request.resource.data.lastIssuedNumber == resource.data.lastIssuedNumber
+          && request.resource.data.nowServingNumber is int
+          && request.resource.data.nowServingNumber >= resource.data.nowServingNumber
+          && request.resource.data.nowServingNumber <= request.resource.data.lastIssuedNumber
+          && request.resource.data.waitingCount is int
+          && request.resource.data.waitingCount >= 0
+          && request.resource.data.get('queueStatus', 'open') in ['open', 'paused', 'closed']
+          && request.resource.data.get('kitchenStatus', 'idle') in ['idle', 'preparing', 'ready', 'served']
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly([
+                 'nowServingNumber',
+                 'waitingCount',
+                 'queueStatus',
+                 'kitchenStatus',
+                 'avgServiceMinutes',
+                 'updatedAt'
+               ]))
+      );
 
       allow delete: if false;
 
+      // Deterministic active-user lock preventing simultaneous duplicate queue joins.
+      match /active_users/{userId} {
+        allow read: if isOwner(userId) || isStaff();
+
+        allow create: if isOwner(userId)
+          && request.resource.data.userId == userId
+          && request.resource.data.placeId == placeId
+          && request.resource.data.tokenId is string
+          && request.resource.data.status == 'waiting'
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.tokenId)).data.userId == userId
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.tokenId)).data.placeId == placeId
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.tokenId)).data.status == 'waiting';
+
+        // Allow overwriting a stale lock only when the prior token is no longer active.
+        allow update: if isOwner(userId)
+          && (!exists(/databases/$(database)/documents/tokens/$(resource.data.tokenId))
+              || !(get(/databases/$(database)/documents/tokens/$(resource.data.tokenId)).data.status in ['waiting', 'serving']))
+          && request.resource.data.userId == userId
+          && request.resource.data.placeId == placeId
+          && request.resource.data.tokenId is string
+          && request.resource.data.status == 'waiting'
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.tokenId)).data.userId == userId
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.tokenId)).data.placeId == placeId
+          && getAfter(/databases/$(database)/documents/tokens/$(request.resource.data.tokenId)).data.status == 'waiting';
+
+        allow delete: if isOwner(userId) || isStaff();
+      }
+
       match /doctors/{doctorId} {
         allow read: if isSignedIn();
-        allow write: if false;
+        allow write: if isStaff();
       }
     }
 
-    // Users can read/create their own tokens and cancel their own waiting tokens.
+    // Tokens: owners read/create/cancel their own; staff manage queue progression.
     match /tokens/{tokenId} {
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow read: if isStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
 
       allow create: if isSignedIn()
         && request.resource.data.userId == request.auth.uid
@@ -64,32 +168,68 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/queues/$(request.resource.data.placeId)).data.lastIssuedNumber
              == request.resource.data.positionNumber;
 
-      allow update: if isSignedIn()
-        && resource.data.userId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'updatedAt'])
-        && request.resource.data.status == 'cancelled';
+      allow update: if (
+        (isSignedIn()
+          && resource.data.userId == request.auth.uid
+          && resource.data.status in ['waiting', 'serving']
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'cancelReason', 'updatedAt'])
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.updatedAt == request.time)
+        ||
+        (isStaff()
+          && request.resource.data.status in [
+               'waiting', 'serving', 'completed', 'skipped', 'cancelled'
+             ]
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly([
+                 'status',
+                 'kitchenStatus',
+                 'cancelReason',
+                 'staffNotes',
+                 'servedBy',
+                 'updatedAt'
+               ]))
+      );
 
       allow delete: if false;
     }
 
-    // Users can read/create/cancel only their own appointments.
+    // Appointments: owners read/create/cancel only their own confirmed appointments.
     match /appointments/{appointmentId} {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
 
       allow create: if isSignedIn()
-        && request.resource.data.userId == request.auth.uid;
+        && request.resource.data.keys().hasAll([
+             'userId', 'placeId', 'placeName', 'placeAddress',
+             'category', 'patientName', 'phone', 'appointmentDate',
+             'appointmentTime', 'tokenNumber', 'bookingStatus', 'createdAt'
+           ])
+        && request.resource.data.keys().hasOnly([
+             'userId', 'placeId', 'placeName', 'placeAddress',
+             'category', 'patientName', 'phone', 'appointmentDate',
+             'appointmentTime', 'tokenNumber', 'bookingStatus',
+             'serviceType', 'notes', 'createdAt'
+           ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.placeId is string
+        && request.resource.data.placeId.size() > 0
+        && request.resource.data.bookingStatus == 'confirmed'
+        && request.resource.data.createdAt == request.time;
 
       allow update: if isSignedIn()
         && resource.data.userId == request.auth.uid
+        && resource.data.bookingStatus == 'confirmed'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['bookingStatus', 'updatedAt'])
-        && request.resource.data.bookingStatus == 'cancelled';
+        && request.resource.data.bookingStatus == 'cancelled'
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
     }
 
-    // Users can read/create/cancel only their own temple/dining bookings.
+    // Temple/Dining bookings: owners read/create/cancel only their own bookings.
     match /bookings/{bookingId} {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
 
@@ -102,8 +242,9 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
              'userId', 'placeId', 'placeName', 'bookingType',
              'tierOrTable', 'bookingDate', 'timeSlot', 'partySize',
-             'tokenNumber', 'status', 'amount', 'createdAt'
+             'tokenNumber', 'status', 'amount', 'cartItems', 'createdAt'
            ])
+        && request.resource.data.get('cartItems', []) is list
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.placeId is string
         && request.resource.data.placeId.size() > 0
@@ -123,9 +264,11 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && resource.data.userId == request.auth.uid
+        && resource.data.status == 'confirmed'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'updatedAt'])
-        && request.resource.data.status == 'cancelled';
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
     }

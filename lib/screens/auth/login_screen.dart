@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:smart_queue/core/responsive/breakpoints.dart';
@@ -9,13 +10,16 @@ import 'package:smart_queue/screens/auth/signup_screen.dart';
 import 'package:smart_queue/services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final AuthService? authService;
+
+  const LoginScreen({super.key, this.authService});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin {
+  static const String _demoEmail = 'demo@smartqueue.app';
   late AnimationController _entranceController;
   late AnimationController _pulseController;
   late AnimationController _particleController;
@@ -33,13 +37,14 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   bool _isAnalyzing = false;
   double _buttonScale = 1.0;
 
-  final _authService = AuthService();
+  late final AuthService _authService;
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    _authService = widget.authService ?? AuthService();
     
     // Entrance Animations
     _entranceController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
@@ -211,19 +216,82 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   }
 
   Future<void> _handleDemoSignIn() async {
-    const demoPassword = String.fromEnvironment('DEMO_PASSWORD');
-    if (demoPassword.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Demo account password is not configured. Launch with --dart-define=DEMO_PASSWORD=<secret> or use Continue as Guest.',
-          ),
-        ),
-      );
-      return;
-    }
-    _phoneController.text = 'demo@smartqueue.app';
-    _passwordController.text = demoPassword;
+    _phoneController.text = _demoEmail;
+    final demoPasswordCtrl = TextEditingController();
+    bool obscureDemo = true;
+    String? inlineError;
+
+    final String? enteredPassword = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          void submitDialog() {
+            final value = demoPasswordCtrl.text;
+            if (value.length < 6) {
+              setDialogState(() {
+                inlineError = 'Password must be at least 6 characters.';
+              });
+              return;
+            }
+            Navigator.pop(dialogContext, value);
+          }
+
+          return AlertDialog(
+            title: const Text('Demo Account Sign-In'),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Development/testing sign-in for $_demoEmail (standard user access without staff or admin privileges).',
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: demoPasswordCtrl,
+                    obscureText: obscureDemo,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => submitDialog(),
+                    decoration: InputDecoration(
+                      labelText: 'Demo Account Password',
+                      errorText: inlineError,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        tooltip: obscureDemo ? 'Show password' : 'Hide password',
+                        icon: Icon(
+                          obscureDemo
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        onPressed: () => setDialogState(() {
+                          obscureDemo = !obscureDemo;
+                        }),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Fill Email Only'),
+              ),
+              ElevatedButton(
+                onPressed: submitDialog,
+                child: const Text('Sign In'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    demoPasswordCtrl.dispose();
+    if (!mounted || enteredPassword == null) return;
+    _passwordController.text = enteredPassword;
     await _handleLogin();
   }
 
@@ -620,22 +688,23 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                   SizedBox(height: 24),
                   _buildGoogleButton(),
                   SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
+                    runSpacing: 2,
                     children: [
-                      Flexible(
-                        child: TextButton(
-                          onPressed: _isLoading ? null : _handleGuestSignIn,
-                          child: const Text('Continue as Guest', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w500)),
-                        ),
+                      TextButton(
+                        onPressed: _isLoading ? null : _handleGuestSignIn,
+                        child: const Text('Continue as Guest', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w500)),
                       ),
-                      Text('•', style: TextStyle(color: Colors.white.withValues(alpha: 0.35))),
-                      Flexible(
-                        child: TextButton(
+                      if (kDebugMode) ...[
+                        Text('•', style: TextStyle(color: Colors.white.withValues(alpha: 0.35))),
+                        TextButton(
                           onPressed: _isLoading ? null : _handleDemoSignIn,
                           child: const Text('Try demo account', style: TextStyle(color: Color(0xFF00D1FF), fontWeight: FontWeight.w600)),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                   SizedBox(height: 8),
@@ -761,13 +830,23 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: _isLoading ? null : _handleGoogleSignIn,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              FaIcon(FontAwesomeIcons.google, color: Colors.grey[800], size: 20),
-              SizedBox(width: 12),
-              Text('Sign in with Google', style: TextStyle(color: Colors.grey[800], fontSize: 15, fontWeight: FontWeight.bold)),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FaIcon(FontAwesomeIcons.google, color: Colors.grey[800], size: 20),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(
+                    'Sign in with Google',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.grey[800], fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -68,10 +68,24 @@ class ApiService {
           .collection('saved_places')
           .orderBy('savedAt', descending: true)
           .get();
-      return snap.docs.map((d) => d.data()).toList();
+      return snap.docs.map((d) => {'docId': d.id, ...d.data()}).toList();
     } catch (_) {
       return [];
     }
+  }
+
+  static Future<void> removeSavedPlaceById(String placeIdOrDocId) async {
+    final uid = _authService.currentUserId;
+    if (uid == null || Firebase.apps.isEmpty) {
+      throw Exception('Please sign in to manage saved places.');
+    }
+    final safeId = QueueRepository.docIdFor(placeIdOrDocId);
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('saved_places')
+        .doc(safeId)
+        .delete();
   }
 
   static Future<void> toggleSavedPlace(
@@ -125,48 +139,18 @@ class ApiService {
 
   // ── Doctors & Recommendations from Firestore ───────────────────────────────
   static Future<List<Map<String, dynamic>>> getDoctors(String placeId) async {
-    if (Firebase.apps.isNotEmpty) {
-      try {
-        final safeId = QueueRepository.docIdFor(placeId);
-        final snap = await FirebaseFirestore.instance
-            .collection('queues')
-            .doc(safeId)
-            .collection('doctors')
-            .get();
-        if (snap.docs.isNotEmpty) {
-          return snap.docs.map((d) => d.data()).toList();
-        }
-      } catch (_) {}
+    if (Firebase.apps.isEmpty) return const [];
+    try {
+      final safeId = QueueRepository.docIdFor(placeId);
+      final snap = await FirebaseFirestore.instance
+          .collection('queues')
+          .doc(safeId)
+          .collection('doctors')
+          .get();
+      return snap.docs.map((d) => d.data()).toList();
+    } catch (_) {
+      return const [];
     }
-    return const [
-      {
-        'name': 'Dr. Priya Sharma',
-        'specialization': 'General Medicine',
-        'rating': 4.8,
-        'years': 12,
-        'available': true,
-        'nextTime': 'Now',
-        'isDemoFallback': true,
-      },
-      {
-        'name': 'Dr. Arjun Mehta',
-        'specialization': 'Cardiology',
-        'rating': 4.7,
-        'years': 9,
-        'available': true,
-        'nextTime': '2:30 PM',
-        'isDemoFallback': true,
-      },
-      {
-        'name': 'Dr. Kavitha R.',
-        'specialization': 'Orthopedics',
-        'rating': 4.9,
-        'years': 14,
-        'available': false,
-        'nextTime': '4:00 PM',
-        'isDemoFallback': true,
-      },
-    ];
   }
 
   static Future<Map<String, dynamic>?> getRecommendation() async {

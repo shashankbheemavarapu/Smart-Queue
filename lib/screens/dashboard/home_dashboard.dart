@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:smart_queue/core/responsive/breakpoints.dart';
 import 'package:smart_queue/core/responsive/responsive_layout.dart';
+import 'package:smart_queue/services/notification_service.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/theme/theme_provider.dart';
 import 'package:smart_queue/widgets/glass_card.dart';
@@ -22,6 +25,30 @@ class HomeDashboard extends StatefulWidget {
 
 class _HomeDashboardState extends State<HomeDashboard> {
   int _currentIndex = 0;
+  StreamSubscription<NotificationPayload>? _notifSub;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Firebase.apps.isNotEmpty) {
+      NotificationService.instance.initialize();
+      _notifSub = NotificationService.instance.messages.listen((payload) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${payload.title}: ${payload.body}'),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _notifSub?.cancel();
+    super.dispose();
+  }
 
   final List<Widget> _pages = [
     const DashboardView(),

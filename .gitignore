@@ -49,3 +49,8 @@ app.*.map.json
 **/google-services.json
 **/GoogleService-Info.plist
 firebase_app_id_file.json
+
+# Firebase generated files
+.firebase/
+# Temporary Office files
+~$*.xlsx

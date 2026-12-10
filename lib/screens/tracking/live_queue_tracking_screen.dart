@@ -9,6 +9,7 @@ import 'package:smart_queue/core/responsive/breakpoints.dart';
 import 'package:smart_queue/core/responsive/responsive_layout.dart';
 import 'package:smart_queue/models/queue_token_model.dart';
 import 'package:smart_queue/repositories/queue_repository.dart';
+import 'package:smart_queue/services/notification_service.dart';
 import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/widgets/glass_card.dart';
 
@@ -46,10 +47,13 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
   late String _userToken;
   String? _activePlaceId;
   String? _activePlaceName;
+  String? _activeTokenId;
   int? _userPosition;
   String? _nowServingDisplay;
   bool _hasActiveToken = false;
   bool _isDemoFallback = false;
+  bool _isCancelling = false;
+  bool _notifiedProximity = false;
 
   StreamSubscription<List<QueueTokenModel>>? _tokensSub;
   StreamSubscription? _queueSub;
@@ -85,27 +89,51 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
       _subscribeToQueue(_activePlaceId!);
     }
 
-    if (widget.tokenCode == null || _activePlaceId == null) {
-      _tokensSub = _queueRepo.watchMyTokens().listen((tokens) {
-        if (!mounted || tokens.isEmpty) return;
-        final waiting = tokens
-            .where((t) => t.status == 'waiting' || t.status == 'serving')
-            .toList();
-        if (waiting.isEmpty) return;
-        final latest = waiting.first;
-        final placeChanged = _activePlaceId != latest.placeId;
+    _tokensSub = _queueRepo.watchMyTokens().listen((tokens) {
+      if (!mounted || tokens.isEmpty) return;
+      final waiting = tokens.where((t) => t.isActive).toList();
+      if (waiting.isEmpty) {
+        if (widget.tokenCode == null) {
+          setState(() {
+            _hasActiveToken = false;
+            _activeTokenId = null;
+          });
+        }
+        return;
+      }
+
+      final match = widget.tokenCode != null
+          ? waiting.firstWhere(
+              (t) => t.tokenNumber == widget.tokenCode,
+              orElse: () => waiting.first,
+            )
+          : waiting.first;
+
+      if (widget.tokenCode != null &&
+          _activePlaceId != null &&
+          match.placeId == QueueRepository.docIdFor(_activePlaceId!) &&
+          match.tokenNumber == widget.tokenCode) {
+        if (_activeTokenId != match.tokenId) {
+          setState(() => _activeTokenId = match.tokenId);
+        }
+        return;
+      }
+
+      if (widget.tokenCode == null || _activePlaceId == null) {
+        final placeChanged = _activePlaceId != match.placeId;
         setState(() {
           _hasActiveToken = true;
-          _userToken = latest.tokenNumber;
-          _userPosition = latest.positionNumber;
-          _activePlaceId = latest.placeId;
-          _activePlaceName = latest.placeName;
+          _activeTokenId = match.tokenId;
+          _userToken = match.tokenNumber;
+          _userPosition = match.positionNumber;
+          _activePlaceId = match.placeId;
+          _activePlaceName = match.placeName;
         });
         if (placeChanged) {
-          _subscribeToQueue(latest.placeId);
+          _subscribeToQueue(match.placeId);
         }
-      });
-    }
+      }
+    });
   }
 
   void _subscribeToQueue(String placeId) {
@@ -126,6 +154,16 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
         _peopleAhead = widget.isEmergency ? 0 : ahead;
         _progress = widget.isEmergency ? 0.95 : ratio;
       });
+      if (!_isDemoFallback && !_notifiedProximity && ahead <= 3) {
+        _notifiedProximity = true;
+        NotificationService.instance.emitInAppAlert(
+          title: ahead == 0 ? 'Your Turn Now!' : 'Turn Approaching',
+          body: ahead == 0
+              ? 'Token $_userToken is now being called at ${_activePlaceName ?? 'counter'}.'
+              : 'You are $ahead position(s) away for $_userToken.',
+          kind: 'turn_alert',
+        );
+      }
     });
   }
 
@@ -501,9 +539,83 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
               ],
             ),
           ),
+          if (!_isDemoFallback && _activeTokenId != null) ...[
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _isCancelling ? null : _confirmCancelToken,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: context.colors.error,
+                  side: BorderSide(
+                    color: context.colors.error.withValues(alpha: 0.45),
+                  ),
+                ),
+                icon: const Icon(Icons.cancel_outlined, size: 18),
+                label: const Text('Leave Queue & Cancel Token'),
+              ),
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  Future<void> _confirmCancelToken() async {
+    final tokenId = _activeTokenId;
+    if (tokenId == null || _isCancelling) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Cancel Token $_userToken?'),
+        content: const Text(
+          'Leaving this queue will free your spot and decrement the live queue count.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Stay in Queue'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.colors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Leave Queue'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _isCancelling = true);
+    try {
+      await _queueRepo.cancelToken(tokenId);
+      if (!mounted) return;
+      setState(() {
+        _hasActiveToken = false;
+        _activeTokenId = null;
+        _userToken = 'No Active Token';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('You have left the queue and cancelled your token.'),
+          backgroundColor: context.colors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not cancel token: $e'),
+          backgroundColor: context.colors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isCancelling = false);
+    }
   }
 
   Widget _buildTimelineCard() {

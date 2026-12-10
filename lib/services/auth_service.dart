@@ -64,6 +64,46 @@ class AuthService {
     return _auth.authStateChanges();
   }
 
+  /// Checks whether the current user holds trusted staff privileges via
+  /// Admin-assigned Custom Claims or server-only `staff_users/{uid}` doc.
+  Future<bool> isStaffUser() async {
+    final user = currentUser;
+    if (user == null || user.isAnonymous) return false;
+    try {
+      final tokenResult = await user.getIdTokenResult();
+      if (tokenResult.claims?['staff'] == true) return true;
+      if (!_isFirebaseReady && _injectedFirestore == null) return false;
+      final staffSnap =
+          await _firestore.collection('staff_users').doc(user.uid).get();
+      return staffSnap.exists && staffSnap.data()?['active'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Streams whether the current signed-in user is an authorized staff member.
+  Stream<bool> watchIsStaff() {
+    final user = currentUser;
+    if (user == null ||
+        user.isAnonymous ||
+        (!_isFirebaseReady && _injectedFirestore == null)) {
+      return Stream.value(false);
+    }
+    return _firestore
+        .collection('staff_users')
+        .doc(user.uid)
+        .snapshots()
+        .asyncMap((snap) async {
+      if (snap.exists && snap.data()?['active'] == true) return true;
+      try {
+        final tokenResult = await user.getIdTokenResult();
+        return tokenResult.claims?['staff'] == true;
+      } catch (_) {
+        return false;
+      }
+    }).handleError((_) => false);
+  }
+
   Future<UserCredential> signUpWithEmail(
     String name,
     String email,
@@ -88,7 +128,10 @@ class AuthService {
       }
       return credential;
     } on FirebaseAuthException catch (e) {
-      throw AuthException(mapAuthError(e), code: e.code);
+      throw AuthException(
+        mapAuthError(e, provider: 'Email/Password'),
+        code: e.code,
+      );
     } on FirebaseException catch (e) {
       throw AuthException(
         e.message ?? 'Could not save user profile.',
@@ -115,7 +158,10 @@ class AuthService {
       }
       return credential;
     } on FirebaseAuthException catch (e) {
-      throw AuthException(mapAuthError(e), code: e.code);
+      throw AuthException(
+        mapAuthError(e, provider: 'Email/Password'),
+        code: e.code,
+      );
     } catch (e) {
       throw AuthException('Sign in failed: $e');
     }
@@ -146,7 +192,10 @@ class AuthService {
       }
       return credential;
     } on FirebaseAuthException catch (e) {
-      throw AuthException(mapAuthError(e), code: e.code);
+      throw AuthException(
+        mapAuthError(e, provider: 'Anonymous (Guest)'),
+        code: e.code,
+      );
     } catch (e) {
       throw AuthException('Guest sign-in failed: $e');
     }
@@ -199,7 +248,10 @@ class AuthService {
         code: e.code.name,
       );
     } on FirebaseAuthException catch (e) {
-      throw AuthException(mapAuthError(e), code: e.code);
+      throw AuthException(
+        mapAuthError(e, provider: 'Google'),
+        code: e.code,
+      );
     } on AuthException {
       rethrow;
     } catch (e) {
@@ -339,7 +391,7 @@ class AuthService {
     }
   }
 
-  static String mapAuthError(FirebaseAuthException e) {
+  static String mapAuthError(FirebaseAuthException e, {String? provider}) {
     switch (e.code) {
       case 'wrong-password':
       case 'invalid-credential':
@@ -362,6 +414,9 @@ class AuthService {
       case 'user-disabled':
         return 'This account has been disabled.';
       case 'operation-not-allowed':
+        if (provider != null && provider.isNotEmpty) {
+          return '$provider sign-in is not enabled in Firebase Authentication Console.';
+        }
         return 'This sign-in method is not enabled in Firebase Authentication.';
       default:
         return e.message ?? 'Authentication failed (${e.code}).';
