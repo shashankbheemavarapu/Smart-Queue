@@ -649,6 +649,17 @@ jobs:
           name: smartqueue-ci-reports-${{ github.run_id }}
           path: gate_artifacts
 
+      - name: Inspect downloaded gate artifacts directory
+        shell: bash
+        run: |
+          echo "Listing downloaded gate_artifacts directory:"
+          find gate_artifacts -maxdepth 3 -type f | sort || ls -laR gate_artifacts
+          if [ ! -s "gate_artifacts/final/summary.json" ]; then
+            echo "FAIL: Expected non-empty file at gate_artifacts/final/summary.json"
+            exit 1
+          fi
+          echo "Verified gate_artifacts/final/summary.json is present."
+
       - name: Evaluate strict quality gate verdict
         shell: bash
         run: |
@@ -658,10 +669,33 @@ jobs:
           if not summary_path.exists():
               print("FAIL: Quality gate summary.json missing.")
               sys.exit(1)
-          s = json.loads(summary_path.read_text())
+          try:
+              s = json.loads(summary_path.read_text(encoding="utf-8"))
+          except Exception as exc:
+              print(f"FAIL: Quality gate summary.json is malformed JSON: {exc}")
+              sys.exit(1)
+          required_top = {"quality_gate", "security", "quality_gate_reasons", "total_cases", "passed", "failed"}
+          if not isinstance(s, dict) or not required_top.issubset(s.keys()):
+              print("FAIL: Quality gate summary.json is missing required top-level fields.")
+              sys.exit(1)
+          sec = s.get("security")
+          required_sec = {"critical", "high", "medium", "low", "secrets", "sast_status", "trivy_status", "gitleaks_status", "dast_status"}
+          if not isinstance(sec, dict) or not required_sec.issubset(sec.keys()):
+              print("FAIL: Quality gate summary.json security section is malformed.")
+              sys.exit(1)
+          if not isinstance(s.get("quality_gate_reasons"), list):
+              print("FAIL: quality_gate_reasons must be a list.")
+              sys.exit(1)
           verdict = s.get("quality_gate", "FAIL")
-          sec = s.get("security", {})
           print("Quality Gate Verdict:", verdict)
+          print(
+              f"Security Counters: critical={sec['critical']}, high={sec['high']}, "
+              f"medium={sec['medium']}, low={sec['low']}, secrets={sec['secrets']}"
+          )
+          print(
+              f"Gate Statuses: SAST={sec['sast_status']}, Trivy={sec['trivy_status']}, "
+              f"Gitleaks={sec['gitleaks_status']}, DAST={sec['dast_status']}"
+          )
           for reason in s.get("quality_gate_reasons", []):
               print(" -", reason)
           if verdict not in ("PASS", "BLOCKED"):
