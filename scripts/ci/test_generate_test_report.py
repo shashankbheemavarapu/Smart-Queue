@@ -99,6 +99,110 @@ class TestGenerateTestReport(unittest.TestCase):
             self.assertEqual(summary["security"]["high"], 1)
             self.assertGreaterEqual(summary["defect_count"], 2)
 
+    def _write_clean_base_reports(self, reports_dir: Path) -> None:
+        (reports_dir / "flutter_analyze.txt").write_text(
+            "Analyzing smart_queue...\nNo issues found!\n", encoding="utf-8"
+        )
+        ndjson_lines = [
+            json.dumps({"type": "suite", "suite": {"id": 0, "path": "test/sample_test.dart"}}),
+            json.dumps({"type": "testStart", "time": 100, "test": {"id": 1, "name": "Smoke pass", "suiteID": 0}}),
+            json.dumps({"type": "testDone", "time": 200, "testID": 1, "result": "success", "skipped": False, "hidden": False}),
+        ]
+        (reports_dir / "flutter_test_machine.ndjson").write_text("\n".join(ndjson_lines), encoding="utf-8")
+        (reports_dir / "semgrep.json").write_text(json.dumps({"results": [], "errors": []}), encoding="utf-8")
+        (reports_dir / "gitleaks.json").write_text("[]", encoding="utf-8")
+        (reports_dir / "trivy_fs.json").write_text(json.dumps({"Results": []}), encoding="utf-8")
+        (reports_dir / "dast_status.json").write_text(
+            json.dumps({"status": "BLOCKED", "notes": "No staging URL configured"}),
+            encoding="utf-8",
+        )
+
+    def _run_parsers(self, reports_dir: Path) -> gen.ReportData:
+        report = gen.ReportData(
+            run_id="1001",
+            commit_sha="deadbeef1234",
+            branch="main",
+            timestamp="2026-12-10 10:30:00 UTC",
+            total_duration="12s",
+        )
+        gen.parse_flutter_machine_tests(reports_dir / "flutter_test_machine.ndjson", report, report.timestamp)
+        gen.parse_flutter_analyze(reports_dir, report, report.timestamp)
+        gen.parse_semgrep(reports_dir, report, report.timestamp)
+        gen.parse_gitleaks(reports_dir, report, report.timestamp)
+        gen.parse_trivy_and_dependencies(reports_dir, Path("."), report, report.timestamp)
+        gen.parse_dast(reports_dir, report, report.timestamp)
+        gen.parse_builds_and_environment_gates(reports_dir, report, report.timestamp)
+        gen.evaluate_quality_gates(report)
+        return report
+
+    def test_clean_security_with_policy_blocked_dast_passes_mandatory_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = Path(tmp)
+            self._write_clean_base_reports(reports_dir)
+            report = self._run_parsers(reports_dir)
+            self.assertEqual(report.security.sast_status, "PASS")
+            self.assertEqual(report.security.gitleaks_status, "PASS")
+            self.assertEqual(report.security.trivy_status, "PASS")
+            self.assertEqual(report.security.dast_status, "BLOCKED")
+            self.assertEqual(report.quality_gate_status, "BLOCKED")
+
+    def test_gitleaks_dedup_and_no_critical_double_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = Path(tmp)
+            self._write_clean_base_reports(reports_dir)
+            hit = {
+                "RuleID": "generic-api-key",
+                "File": "lib/example.dart",
+                "StartLine": 12,
+                "Fingerprint": "abc:lib/example.dart:generic-api-key:12",
+                "Description": "Generic API Key",
+            }
+            (reports_dir / "gitleaks.json").write_text(json.dumps([hit, hit]), encoding="utf-8")
+            report = self._run_parsers(reports_dir)
+            self.assertEqual(report.security.secrets, 1)
+            self.assertEqual(report.security.critical, 0)
+            self.assertEqual(report.quality_gate_status, "FAIL")
+
+    def test_malformed_or_missing_scan_report_fails_safely(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = Path(tmp)
+            self._write_clean_base_reports(reports_dir)
+            (reports_dir / "trivy_fs.json").write_text("{corrupt-json", encoding="utf-8")
+            (reports_dir / "gitleaks.json").unlink()
+            report = self._run_parsers(reports_dir)
+            self.assertEqual(report.security.trivy_status, "FAIL")
+            self.assertEqual(report.security.gitleaks_status, "BLOCKED")
+            self.assertEqual(report.quality_gate_status, "FAIL")
+            self.assertIn("trivy_fs.json", report.malformed_reports)
+            self.assertIn("gitleaks.json", report.missing_security_reports)
+
+    def test_trivy_deduplicates_duplicate_findings_and_parses_misconfigs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = Path(tmp)
+            self._write_clean_base_reports(reports_dir)
+            vuln = {
+                "VulnerabilityID": "CVE-2026-41907",
+                "PkgName": "uuid",
+                "InstalledVersion": "10.0.0",
+                "FixedVersion": "11.1.1",
+                "Severity": "MEDIUM",
+                "Title": "Medium uuid issue",
+            }
+            mis = {
+                "ID": "DS002",
+                "Title": "Image user should not be root",
+                "Severity": "HIGH",
+            }
+            (reports_dir / "trivy_fs.json").write_text(
+                json.dumps({"Results": [{"Target": "functions/package-lock.json", "Vulnerabilities": [vuln, vuln], "Misconfigurations": [mis]}]}),
+                encoding="utf-8",
+            )
+            report = self._run_parsers(reports_dir)
+            self.assertEqual(report.security.medium, 1)
+            self.assertEqual(report.security.high, 1)
+            self.assertEqual(report.security.trivy_status, "FAIL")
+            self.assertEqual(report.quality_gate_status, "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -544,7 +544,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dast-reports
-          path: reports/
+          if-no-files-found: ignore
+          path: |
+            reports/dast_status.json
+            reports/zap.log
+            reports/zap_report.json
+            reports/zap_report.html
 
   generate_excel_report:
     name: Phase 7 & 8 - Generate 15-Sheet Excel & Summary Reports
@@ -568,8 +573,8 @@ jobs:
       - name: Collect artifacts into unified reports directory
         shell: bash
         run: |
-          mkdir -p reports/final
-          find downloaded_reports -type f -exec cp -n {} reports/ \; || true
+          mkdir -p ci_reports reports/final
+          find downloaded_reports -type f -exec cp -f {} ci_reports/ \; || true
 
       - name: Setup Python & openpyxl
         uses: actions/setup-python@v5
@@ -587,7 +592,7 @@ jobs:
             WAIVER_FLAG="--allow-high-waiver"
           fi
           python scripts/ci/generate_test_report.py \
-            --reports-dir reports \
+            --reports-dir ci_reports \
             --repo-root . \
             --output "reports/final/SmartQueue_TestReport_${GITHUB_RUN_ID}.xlsx" \
             --summary-json "reports/final/summary.json" \
@@ -629,7 +634,7 @@ jobs:
           path: |
             reports/final/*.xlsx
             reports/final/summary.json
-            reports/
+            ci_reports/
 
   quality_gate:
     name: Phase 9 - Enforce Pipeline Quality Gates
@@ -654,11 +659,20 @@ jobs:
               sys.exit(1)
           s = json.loads(summary_path.read_text())
           verdict = s.get("quality_gate", "FAIL")
+          sec = s.get("security", {})
           print("Quality Gate Verdict:", verdict)
           for reason in s.get("quality_gate_reasons", []):
               print(" -", reason)
-          if verdict == "FAIL":
+          if verdict not in ("PASS", "BLOCKED"):
               sys.exit(1)
+          if verdict == "BLOCKED":
+              if (
+                  sec.get("sast_status") != "PASS"
+                  or sec.get("trivy_status") != "PASS"
+                  or sec.get("gitleaks_status") != "PASS"
+              ):
+                  print("FAIL: Non-DAST mandatory security gate did not pass.")
+                  sys.exit(1)
           # Note: When DAST staging URL is unconfigured, verdict is BLOCKED (logged honestly, not forced PASS).
-          print("No FAIL gates triggered. Review BLOCKED items if staging DAST/device testing is required.")
+          print("Quality gate passed all mandatory checks. Review BLOCKED staging/device items if required.")
           PY

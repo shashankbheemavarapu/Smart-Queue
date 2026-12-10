@@ -132,6 +132,8 @@ class ReportData:
     flutter_analyze_errors: int = 0
     flutter_test_failures: int = 0
     build_failures: int = 0
+    malformed_reports: list[str] = field(default_factory=list)
+    missing_security_reports: list[str] = field(default_factory=list)
     quality_gate_status: str = "PASS"
     quality_gate_reasons: list[str] = field(default_factory=list)
 
@@ -145,16 +147,21 @@ def _read_text_auto(path: Path) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def _read_json(path: Path) -> Any | None:
+def _read_json_strict(path: Path) -> tuple[Any | None, str | None]:
     if not path.exists():
-        return None
+        return None, "missing"
     try:
         text = _read_text_auto(path).strip()
         if not text:
-            return None
-        return json.loads(text)
+            return None, "malformed"
+        return json.loads(text), None
     except Exception:
-        return None
+        return None, "malformed"
+
+
+def _read_json(path: Path) -> Any | None:
+    data, _ = _read_json_strict(path)
+    return data
 
 
 def _fmt_duration_ms(ms: int | float | None) -> str:
@@ -313,12 +320,13 @@ def parse_flutter_analyze(reports_dir: Path, report: ReportData, default_ts: str
     format_status = _read_json(reports_dir / "dart_format_status.json")
 
     if not analyze_txt.exists():
+        report.missing_security_reports.append("flutter_analyze.txt")
         report.records_by_sheet["Security Testing"].append(
             TestRecord(
                 sheet="Security Testing",
                 test_id="SAST-ANALYZE",
                 name="Flutter static analyzer (flutter analyze)",
-                status="BLOCKED",
+                status="FAIL",
                 duration="0.00s",
                 timestamp=default_ts,
                 notes="flutter_analyze.txt not found.",
@@ -407,14 +415,15 @@ def parse_flutter_analyze(reports_dir: Path, report: ReportData, default_ts: str
 
 
 def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> None:
-    semgrep_json = _read_json(reports_dir / "semgrep.json")
+    semgrep_json, semgrep_err = _read_json_strict(reports_dir / "semgrep.json")
     semgrep_meta = _read_json(reports_dir / "semgrep_status.json")
 
-    if semgrep_json is None:
+    if semgrep_err == "missing":
         reason = (
             (semgrep_meta or {}).get("notes")
             or "Semgrep tool did not execute or semgrep.json is missing."
         )
+        report.missing_security_reports.append("semgrep.json")
         report.security.sast_status = "BLOCKED"
         report.records_by_sheet["Security Testing"].append(
             TestRecord(
@@ -426,6 +435,35 @@ def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> Non
                 timestamp=default_ts,
                 notes=str(reason),
                 source="Semgrep",
+            )
+        )
+        return
+
+    if semgrep_err == "malformed" or not isinstance(semgrep_json, dict) or not isinstance(semgrep_json.get("results"), list):
+        report.malformed_reports.append("semgrep.json")
+        report.security.sast_status = "FAIL"
+        report.records_by_sheet["Security Testing"].append(
+            TestRecord(
+                sheet="Security Testing",
+                test_id="SAST-SEMGREP",
+                name="Semgrep SAST security scan",
+                status="FAIL",
+                duration="0.00s",
+                timestamp=default_ts,
+                notes="semgrep.json is malformed or missing valid results schema.",
+                source="Semgrep",
+            )
+        )
+        report.defects.append(
+            DefectRecord(
+                defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                category="SAST / Semgrep",
+                severity="HIGH",
+                source="Semgrep",
+                location="reports/semgrep.json",
+                summary="Malformed Semgrep SAST report",
+                status="OPEN",
+                details="Semgrep output could not be parsed as valid JSON with a results array.",
             )
         )
         return
@@ -450,10 +488,22 @@ def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> Non
         return
 
     has_high_or_crit = False
-    for idx, finding in enumerate(results, start=1):
+    seen_semgrep: set[tuple[str, str, int]] = set()
+    idx = 0
+    for finding in results:
+        if not isinstance(finding, dict):
+            continue
         extra = finding.get("extra", {}) or {}
         raw_sev = str(extra.get("severity", "WARNING")).upper()
         check_id = str(finding.get("check_id", "semgrep-rule"))
+        path = str(finding.get("path", ""))
+        line = int((finding.get("start") or {}).get("line", 0) or 0)
+        dedup_key = (check_id, path, line)
+        if dedup_key in seen_semgrep:
+            continue
+        seen_semgrep.add(dedup_key)
+        idx += 1
+
         cwe = str((extra.get("metadata") or {}).get("cwe", ""))
         if raw_sev == "ERROR":
             sev = "CRITICAL" if ("open-allow-all" in check_id or "secret" in check_id or "CWE-798" in cwe) else "HIGH"
@@ -464,8 +514,6 @@ def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> Non
             sev = "LOW"
 
         report.security.bump(sev)
-        path = str(finding.get("path", ""))
-        line = (finding.get("start") or {}).get("line", 0)
         msg = str(extra.get("message", ""))
 
         report.records_by_sheet["Security Testing"].append(
@@ -497,30 +545,15 @@ def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> Non
 
 
 def parse_gitleaks(reports_dir: Path, report: ReportData, default_ts: str) -> None:
-    gitleaks_json = _read_json(reports_dir / "gitleaks.json")
+    gitleaks_json, gitleaks_err = _read_json_strict(reports_dir / "gitleaks.json")
     gitleaks_meta = _read_json(reports_dir / "gitleaks_status.json")
 
-    if gitleaks_json is None:
-        if (gitleaks_meta or {}).get("status") == "PASS":
-            report.security.gitleaks_status = "PASS"
-            report.records_by_sheet["Security Testing"].append(
-                TestRecord(
-                    sheet="Security Testing",
-                    test_id="SEC-GITLEAKS",
-                    name="Gitleaks repository secret scan",
-                    status="PASS",
-                    duration=str((gitleaks_meta or {}).get("duration", "N/A")),
-                    timestamp=default_ts,
-                    notes="0 leaked secrets detected.",
-                    source="Gitleaks",
-                )
-            )
-            return
-
+    if gitleaks_err == "missing":
         reason = (
             (gitleaks_meta or {}).get("notes")
             or "Gitleaks did not run or gitleaks.json is missing."
         )
+        report.missing_security_reports.append("gitleaks.json")
         report.security.gitleaks_status = "BLOCKED"
         report.records_by_sheet["Security Testing"].append(
             TestRecord(
@@ -536,7 +569,36 @@ def parse_gitleaks(reports_dir: Path, report: ReportData, default_ts: str) -> No
         )
         return
 
-    findings = gitleaks_json if isinstance(gitleaks_json, list) else []
+    if gitleaks_err == "malformed" or not isinstance(gitleaks_json, list):
+        report.malformed_reports.append("gitleaks.json")
+        report.security.gitleaks_status = "FAIL"
+        report.records_by_sheet["Security Testing"].append(
+            TestRecord(
+                sheet="Security Testing",
+                test_id="SEC-GITLEAKS",
+                name="Gitleaks repository secret scan",
+                status="FAIL",
+                duration="0.00s",
+                timestamp=default_ts,
+                notes="gitleaks.json is malformed or does not contain a JSON array.",
+                source="Gitleaks",
+            )
+        )
+        report.defects.append(
+            DefectRecord(
+                defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                category="Secret Scanning",
+                severity="HIGH",
+                source="Gitleaks",
+                location="reports/gitleaks.json",
+                summary="Malformed Gitleaks JSON report",
+                status="OPEN",
+                details="Gitleaks report could not be parsed as a JSON findings list.",
+            )
+        )
+        return
+
+    findings = gitleaks_json
     if not findings:
         report.security.gitleaks_status = "PASS"
         report.records_by_sheet["Security Testing"].append(
@@ -554,12 +616,23 @@ def parse_gitleaks(reports_dir: Path, report: ReportData, default_ts: str) -> No
         return
 
     report.security.gitleaks_status = "FAIL"
-    for idx, hit in enumerate(findings, start=1):
-        report.security.secrets += 1
-        report.security.bump("CRITICAL")
+    seen_secrets: set[tuple[str, str, int, str]] = set()
+    idx = 0
+    for hit in findings:
+        if not isinstance(hit, dict):
+            continue
         rule_id = str(hit.get("RuleID", "secret-rule"))
         file_path = str(hit.get("File", ""))
-        line = hit.get("StartLine", 0)
+        line = int(hit.get("StartLine", 0) or 0)
+        fingerprint = str(hit.get("Fingerprint", ""))
+        dedup_key = (rule_id, file_path, line, fingerprint)
+        if dedup_key in seen_secrets:
+            continue
+        seen_secrets.add(dedup_key)
+        idx += 1
+
+        # Count secret alerts once in `secrets` (without double-counting into `critical`).
+        report.security.secrets += 1
         desc = str(hit.get("Description", "Potential secret detected"))
         # Redact raw secret material before writing to any report.
         report.records_by_sheet["Security Testing"].append(
@@ -570,7 +643,7 @@ def parse_gitleaks(reports_dir: Path, report: ReportData, default_ts: str) -> No
                 status="FAIL",
                 duration="N/A",
                 timestamp=default_ts,
-                notes=f"[CRITICAL] {file_path}:{line} - {desc} (value redacted)",
+                notes=f"[SECRET] {file_path}:{line} - {desc} (value redacted)",
                 source="Gitleaks",
             )
         )
@@ -591,14 +664,15 @@ def parse_gitleaks(reports_dir: Path, report: ReportData, default_ts: str) -> No
 def parse_trivy_and_dependencies(
     reports_dir: Path, repo_root: Path, report: ReportData, default_ts: str
 ) -> None:
-    trivy_json = _read_json(reports_dir / "trivy_fs.json")
+    trivy_json, trivy_err = _read_json_strict(reports_dir / "trivy_fs.json")
     trivy_meta = _read_json(reports_dir / "trivy_status.json")
 
-    if trivy_json is None:
+    if trivy_err == "missing":
         reason = (
             (trivy_meta or {}).get("notes")
             or "Trivy scanner did not run or trivy_fs.json is missing."
         )
+        report.missing_security_reports.append("trivy_fs.json")
         report.security.trivy_status = "BLOCKED"
         report.records_by_sheet["Dependency Testing"].append(
             TestRecord(
@@ -613,28 +687,72 @@ def parse_trivy_and_dependencies(
                 severity="UNKNOWN",
             )
         )
+    elif trivy_err == "malformed" or not isinstance(trivy_json, dict) or not isinstance(trivy_json.get("Results"), list):
+        report.malformed_reports.append("trivy_fs.json")
+        report.security.trivy_status = "FAIL"
+        report.records_by_sheet["Dependency Testing"].append(
+            TestRecord(
+                sheet="Dependency Testing",
+                test_id="DEP-TRIVY",
+                name="Trivy filesystem & dependency vulnerability scan",
+                status="FAIL",
+                duration="0.00s",
+                timestamp=default_ts,
+                notes="trivy_fs.json is malformed or missing valid Results schema.",
+                source="Trivy",
+                severity="HIGH",
+            )
+        )
+        report.defects.append(
+            DefectRecord(
+                defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                category="Dependency Vulnerability",
+                severity="HIGH",
+                source="Trivy",
+                location="reports/trivy_fs.json",
+                summary="Malformed Trivy filesystem report",
+                status="OPEN",
+                details="Trivy report could not be parsed as valid JSON with a Results array.",
+            )
+        )
     else:
         vuln_count = 0
+        misconf_count = 0
         has_high_or_crit = False
         license_by_pkg: dict[str, str] = {}
+        seen_vulns: set[tuple[str, str, str, str]] = set()
+        seen_misconfs: set[tuple[str, str, str]] = set()
+        seen_trivy_secrets: set[tuple[str, str, int]] = set()
 
         for target in trivy_json.get("Results", []) or []:
+            if not isinstance(target, dict):
+                continue
+            target_name = str(target.get("Target", ""))
             for lic in target.get("Licenses", []) or []:
+                if not isinstance(lic, dict):
+                    continue
                 pkg = str(lic.get("PkgName", ""))
                 if pkg:
                     license_by_pkg[pkg] = str(lic.get("Name", ""))
 
             for vuln in target.get("Vulnerabilities", []) or []:
+                if not isinstance(vuln, dict):
+                    continue
+                pkg = str(vuln.get("PkgName", ""))
+                inst = str(vuln.get("InstalledVersion", ""))
+                vid = str(vuln.get("VulnerabilityID", "CVE"))
+                vkey = (target_name, vid, pkg, inst)
+                if vkey in seen_vulns:
+                    continue
+                seen_vulns.add(vkey)
+
                 vuln_count += 1
                 sev = str(vuln.get("Severity", "LOW")).upper()
                 report.security.bump(sev)
                 if sev in ("CRITICAL", "HIGH"):
                     has_high_or_crit = True
 
-                pkg = str(vuln.get("PkgName", ""))
-                inst = str(vuln.get("InstalledVersion", ""))
                 fixed = str(vuln.get("FixedVersion", "Not available"))
-                vid = str(vuln.get("VulnerabilityID", "CVE"))
                 title = str(vuln.get("Title", ""))
                 lic_name = license_by_pkg.get(pkg, "See pub.dev/npm")
 
@@ -669,8 +787,73 @@ def parse_trivy_and_dependencies(
                     )
                 )
 
+            for mis in target.get("Misconfigurations", []) or []:
+                if not isinstance(mis, dict):
+                    continue
+                mid = str(mis.get("ID", "TRIVY-MISCONF"))
+                title = str(mis.get("Title", "Misconfiguration detected"))
+                mkey = (target_name, mid, title)
+                if mkey in seen_misconfs:
+                    continue
+                seen_misconfs.add(mkey)
+
+                misconf_count += 1
+                sev = str(mis.get("Severity", "MEDIUM")).upper()
+                report.security.bump(sev)
+                if sev in ("CRITICAL", "HIGH"):
+                    has_high_or_crit = True
+
+                report.records_by_sheet["Security Testing"].append(
+                    TestRecord(
+                        sheet="Security Testing",
+                        test_id=f"MISCONF-{misconf_count:03d}",
+                        name=f"{mid}: {title[:100]}",
+                        status="FAIL" if sev in ("CRITICAL", "HIGH") else "PASS",
+                        duration="N/A",
+                        timestamp=default_ts,
+                        notes=f"[{sev}] {target_name} - {str(mis.get('Description', title))[:180]}",
+                        source="Trivy",
+                    )
+                )
+                report.defects.append(
+                    DefectRecord(
+                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                        category="Misconfiguration",
+                        severity=sev,
+                        source="Trivy",
+                        location=target_name or "repo",
+                        summary=mid,
+                        status="OPEN",
+                        details=str(mis.get("Resolution", title))[:500],
+                    )
+                )
+
+            for sec in target.get("Secrets", []) or []:
+                if not isinstance(sec, dict):
+                    continue
+                srule = str(sec.get("RuleID", "trivy-secret"))
+                sline = int(sec.get("StartLine", 0) or 0)
+                skey = (target_name, srule, sline)
+                if skey in seen_trivy_secrets:
+                    continue
+                seen_trivy_secrets.add(skey)
+                has_high_or_crit = True
+                report.security.secrets += 1
+                report.defects.append(
+                    DefectRecord(
+                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                        category="Secret Scanning",
+                        severity="CRITICAL",
+                        source="Trivy",
+                        location=f"{target_name}:{sline}",
+                        summary=f"Trivy secret rule triggered: {srule}",
+                        status="OPEN",
+                        details="Secret value intentionally redacted.",
+                    )
+                )
+
         report.security.trivy_status = "FAIL" if has_high_or_crit else "PASS"
-        if vuln_count == 0:
+        if vuln_count == 0 and misconf_count == 0 and not seen_trivy_secrets:
             report.records_by_sheet["Dependency Testing"].append(
                 TestRecord(
                     sheet="Dependency Testing",
@@ -723,7 +906,24 @@ def parse_trivy_and_dependencies(
 
 def parse_dast(reports_dir: Path, report: ReportData, default_ts: str) -> None:
     dast_meta = _read_json(reports_dir / "dast_status.json")
-    zap_json = _read_json(reports_dir / "zap_report.json")
+    zap_json, zap_err = _read_json_strict(reports_dir / "zap_report.json")
+
+    if zap_err == "malformed" or (zap_json is not None and not isinstance(zap_json, dict)):
+        report.malformed_reports.append("zap_report.json")
+        report.security.dast_status = "FAIL"
+        report.records_by_sheet["Security Testing"].append(
+            TestRecord(
+                sheet="Security Testing",
+                test_id="DAST-ZAP-001",
+                name="OWASP ZAP Baseline DAST Scan (Staging URL)",
+                status="FAIL",
+                duration="0.00s",
+                timestamp=default_ts,
+                notes="zap_report.json is malformed JSON.",
+                source="OWASP ZAP Baseline",
+            )
+        )
+        return
 
     if zap_json is None:
         notes = (
@@ -958,6 +1158,14 @@ def parse_builds_and_environment_gates(
 
 def evaluate_quality_gates(report: ReportData, allow_high_waiver: bool = False) -> None:
     reasons: list[str] = []
+    if report.malformed_reports:
+        reasons.append(
+            f"Malformed or invalid security report(s): {', '.join(sorted(set(report.malformed_reports)))}."
+        )
+    if report.missing_security_reports:
+        reasons.append(
+            f"Required security/static-analysis report(s) missing: {', '.join(sorted(set(report.missing_security_reports)))}."
+        )
     if report.security.critical > 0 or report.security.secrets > 0:
         reasons.append(
             f"Critical/secret security findings detected (critical={report.security.critical}, secrets={report.security.secrets})."
@@ -973,17 +1181,17 @@ def evaluate_quality_gates(report: ReportData, allow_high_waiver: bool = False) 
     if report.build_failures > 0:
         reasons.append(f"{report.build_failures} production build job(s) failed.")
 
-    if reasons:
-        report.quality_gate_status = "FAIL"
-    elif (
-        report.security.dast_status == "BLOCKED"
-        or report.security.sast_status == "BLOCKED"
-        or report.security.trivy_status == "BLOCKED"
-        or report.security.gitleaks_status == "BLOCKED"
+    if reasons or "FAIL" in (
+        report.security.sast_status,
+        report.security.trivy_status,
+        report.security.gitleaks_status,
+        report.security.dast_status,
     ):
+        report.quality_gate_status = "FAIL"
+    elif report.security.dast_status == "BLOCKED":
         report.quality_gate_status = "BLOCKED"
         reasons.append(
-            "One or more security gates (e.g. DAST staging URL or scanner CLI) are BLOCKED / NOT RUN."
+            "OWASP ZAP DAST is BLOCKED because no safe staging URL is configured (production excluded by policy)."
         )
     else:
         report.quality_gate_status = "PASS"

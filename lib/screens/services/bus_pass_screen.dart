@@ -31,7 +31,7 @@ class BusPassScreen extends StatefulWidget {
 }
 
 class _BusPassScreenState extends State<BusPassScreen> {
-  static const String _localRemindersKey = 'bus_pass_reminders_v1';
+  static const String _localRemindersPrefsSlot = 'bus_pass_reminders_v1';
 
   late final OsmPlacesService _placesService;
   late final AuthService _authService;
@@ -160,7 +160,7 @@ class _BusPassScreenState extends State<BusPassScreen> {
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_localRemindersKey);
+    final raw = prefs.getString(_localRemindersPrefsSlot);
     final decoded = raw != null && raw.isNotEmpty
         ? (json.decode(raw) as List<dynamic>)
             .whereType<Map>()
@@ -203,7 +203,7 @@ class _BusPassScreenState extends State<BusPassScreen> {
     } else {
       final prefs = await SharedPreferences.getInstance();
       final next = [..._reminders, entry];
-      await prefs.setString(_localRemindersKey, json.encode(next));
+      await prefs.setString(_localRemindersPrefsSlot, json.encode(next));
     }
 
     await _loadReminders();
@@ -230,7 +230,7 @@ class _BusPassScreenState extends State<BusPassScreen> {
     } else {
       final prefs = await SharedPreferences.getInstance();
       final next = _reminders.where((r) => r['id'] != id).toList();
-      await prefs.setString(_localRemindersKey, json.encode(next));
+      await prefs.setString(_localRemindersPrefsSlot, json.encode(next));
     }
     await _loadReminders();
   }

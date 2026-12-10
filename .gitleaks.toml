@@ -27,3 +27,19 @@ regexTarget = "line"
 regexes = [
   '''["']?apiKey["']?\s*:\s*["']AIza[0-9A-Za-z_-]{35}["']''',
 ]
+
+[[allowlists]]
+# Confirmed via inspection: `lib/screens/services/bus_pass_screen.dart:34` in commit d2037334 defines a local
+# SharedPreferences key identifier (`'bus_pass_reminders_v1'`), not a credential. Variable renamed going forward;
+# keep this commit-, file-, rule-, and line-pinned allowlist for full Git history scanning.
+description = "Narrowly allow verified non-secret SharedPreferences identifier in historical commit d2037334"
+condition = "AND"
+rules = ["generic-api-key"]
+commits = ["d203733458d14dde15cb9a2b35c53fb52a8a78c6"]
+paths = [
+  '''^lib/screens/services/bus_pass_screen\.dart$''',
+]
+regexTarget = "line"
+regexes = [
+  '''_localRemindersKey\s*=\s*'bus_pass_reminders_v1'''',
+]
