@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Semantic version label for dry-run verification (does not publish tag release)"
+        description: "Semantic version label (dry-run build or tag to update in-place)"
         required: true
         default: "v1.0.0"
+      update_existing_only:
+        description: "Safely update an existing GitHub Release description in-place without creating duplicates"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -20,6 +25,7 @@ jobs:
   quality_gates:
     name: 1. Mandatory Quality & Security Gates
     runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_dispatch' || !inputs.update_existing_only
     env:
       TRIVY_VERSION: "0.77.0"
       TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
@@ -155,6 +161,7 @@ jobs:
     name: 2. Build Android ARM64 APK & Production Web
     runs-on: ubuntu-latest
     needs: [quality_gates]
+    if: github.event_name != 'workflow_dispatch' || !inputs.update_existing_only
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -265,7 +272,7 @@ jobs:
     name: 3. Generate Release Test Report & Changelog
     runs-on: ubuntu-latest
     needs: [quality_gates, build_release_artifacts]
-    if: always()
+    if: always() && (github.event_name != 'workflow_dispatch' || !inputs.update_existing_only)
     steps:
       - name: Checkout full history for release changelog
         uses: actions/checkout@v4
@@ -318,14 +325,13 @@ jobs:
           fi
           git log "$RANGE_ARG" --pretty=format:"- %h %s" -n 30 > release_pkg/commits.txt
 
-          LIVE_WEB_HTTP=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "https://smart-queue-64d5f.web.app" || echo "000")
-          if [ "$LIVE_WEB_HTTP" = "200" ]; then
+          LIVE_WEB_HTTP=$(curl -fsSL -o release_pkg/live_web.html -w "%{http_code}" --retry 3 --retry-delay 2 --max-time 15 "https://smart-queue-64d5f.web.app" || echo "000")
+          if [ "$LIVE_WEB_HTTP" = "200" ] && grep -qi "SmartQueue" release_pkg/live_web.html; then
             LIVE_WEB_STATUS="Verified Online (HTTP 200)"
-          elif [ "$LIVE_WEB_HTTP" = "000" ]; then
-            LIVE_WEB_STATUS="Check Unreachable From Runner"
           else
-            LIVE_WEB_STATUS="HTTP ${LIVE_WEB_HTTP}"
+            LIVE_WEB_STATUS="FAILED (HTTP ${LIVE_WEB_HTTP})"
           fi
+          echo "$LIVE_WEB_STATUS" > release_pkg/live_web_status.txt
 
           python scripts/ci/generate_release_notes.py \
             --tag "${TAG_NAME}" \
@@ -337,13 +343,17 @@ jobs:
             --live-web-status "${LIVE_WEB_STATUS}" \
             --output release_pkg/release_notes.md
 
-      - name: Verify mandatory release gates passed cleanly
+      - name: Verify mandatory release gates and live Web URL passed cleanly
         shell: bash
         run: |
           python3 - << 'PY'
           import json, pathlib, sys
           s = json.loads(pathlib.Path("release_pkg/summary.json").read_text(encoding="utf-8"))
           sec = s.get("security", {})
+          live_status = pathlib.Path("release_pkg/live_web_status.txt").read_text(encoding="utf-8").strip()
+          if not live_status.startswith("Verified Online (HTTP 200)"):
+              print(f"RELEASE GATE FAILED: Deployed web app https://smart-queue-64d5f.web.app check returned '{live_status}'.")
+              sys.exit(1)
           if (
               s.get("failed", 1) != 0
               or sec.get("sast_status") != "PASS"
@@ -357,7 +367,7 @@ jobs:
           ):
               print("RELEASE GATE FAILED: Not safe to publish.")
               sys.exit(1)
-          print("Release verification package validated.")
+          print("Release verification package and live Web URL validated cleanly.")
           PY
 
       - name: Upload release report & changelog package
@@ -408,12 +418,88 @@ jobs:
             --report-path release_files/SmartQueue_Test_Report.xlsx
           ls -la release_files/
 
-      - name: Publish GitHub Release with official assets
+      - name: Verify live deployed web application before publishing
+        shell: bash
+        run: |
+          LIVE_HTML="$RUNNER_TEMP/live_web_verify.html"
+          HTTP_CODE=$(curl -fsSL -o "$LIVE_HTML" -w "%{http_code}" --retry 3 --retry-delay 2 --max-time 15 "https://smart-queue-64d5f.web.app")
+          if [ "$HTTP_CODE" != "200" ] || ! grep -qi "SmartQueue" "$LIVE_HTML"; then
+            echo "ERROR: Live deployed app https://smart-queue-64d5f.web.app failed pre-release check (HTTP $HTTP_CODE)."
+            exit 1
+          fi
+          echo "Verified live deployed app https://smart-queue-64d5f.web.app responds HTTP $HTTP_CODE cleanly."
+
+      - name: Publish or update GitHub Release with official assets
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           name: "SmartQueue ${{ github.ref_name }}"
           body_path: release_notes.md
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release_files/*
+
+  update_existing_release:
+    name: 5. Safely Update Existing GitHub Release Description
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.update_existing_only
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify live deployed SmartQueue URL responds HTTP 200
+        shell: bash
+        run: |
+          LIVE_HTML="$RUNNER_TEMP/live_web_verify.html"
+          HTTP_CODE=$(curl -fsSL -o "$LIVE_HTML" -w "%{http_code}" --retry 3 --retry-delay 2 --max-time 15 "https://smart-queue-64d5f.web.app")
+          if [ "$HTTP_CODE" != "200" ] || ! grep -qi "SmartQueue" "$LIVE_HTML"; then
+            echo "ERROR: Live deployed app https://smart-queue-64d5f.web.app failed check (HTTP $HTTP_CODE). Aborting release description update."
+            exit 1
+          fi
+          echo "Verified live deployed app responds HTTP $HTTP_CODE."
+
+      - name: Safely update existing release description in-place (no duplicates)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG_NAME" ]; then
+            echo "ERROR: release_tag input is required."
+            exit 1
+          fi
+          if ! gh release view "$TAG_NAME" --json databaseId,url,body > existing_release.json; then
+            echo "ERROR: No existing GitHub Release found for tag '${TAG_NAME}'. Aborting to avoid creating a duplicate or incomplete release."
+            exit 1
+          fi
+          python3 - << 'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path("existing_release.json").read_text(encoding="utf-8"))
+          pathlib.Path("existing_body.md").write_text(data.get("body") or "", encoding="utf-8")
+          print("Loaded existing release ID:", data.get("databaseId"), "URL:", data.get("url"))
+          PY
+
+          python3 scripts/ci/generate_release_notes.py \
+            --update-existing \
+            --tag "${TAG_NAME}" \
+            --existing-body-file existing_body.md \
+            --live-web-status "Verified Online (HTTP 200)" \
+            --output updated_body.md
+
+          python3 scripts/ci/generate_release_notes.py --verify-notes-only updated_body.md
+          gh release edit "$TAG_NAME" --notes-file updated_body.md
+
+          gh release view "$TAG_NAME" --json url,body > verified_release.json
+          python3 - << 'PY'
+          import json, pathlib, sys
+          data = json.loads(pathlib.Path("verified_release.json").read_text(encoding="utf-8"))
+          body = data.get("body") or ""
+          if "https://smart-queue-64d5f.web.app" not in body:
+              print("ERROR: Updated GitHub Release body missing live application URL.")
+              sys.exit(1)
+          print("Verified updated GitHub Release description in-place:", data.get("url"))
+          PY

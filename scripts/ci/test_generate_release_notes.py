@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for automated SmartQueue release notes generation and asset checks."""
+"""Unit tests for automated SmartQueue release notes generation and in-place updates."""
 
 import sys
 import tempfile
@@ -13,9 +13,9 @@ import generate_release_notes as rn  # noqa: E402
 class TestGenerateReleaseNotes(unittest.TestCase):
     def _sample_summary(self) -> dict:
         return {
-            "run_id": "48945600593",
-            "workflow_run_url": "https://github.com/shashankbheemavarapu/Smart-Queue/actions/runs/48945600593",
-            "commit_sha": "9638dc5abcde",
+            "run_id": "48946317044",
+            "workflow_run_url": "https://github.com/shashankbheemavarapu/Smart-Queue/actions/runs/48946317044",
+            "commit_sha": "42699c8abcde",
             "branch": "v1.0.0",
             "total_executed_tests": 72,
             "passed": 72,
@@ -43,11 +43,11 @@ class TestGenerateReleaseNotes(unittest.TestCase):
             },
         }
 
-    def test_release_notes_include_all_required_links_instructions_and_changes(self) -> None:
+    def test_release_notes_include_prominent_live_url_links_and_preserved_sections(self) -> None:
         md = rn.build_release_notes(
             tag_name="v1.0.0",
             summary=self._sample_summary(),
-            commits=["- 9638dc5 docs: record verified CI run", "- 1d7fd5b ci(release): add ARM64 automation"],
+            commits=["- 42699c8 ci(release): auto-include live URLs", "- 1d7fd5b ci(release): add ARM64 automation"],
             previous_tag="v0.9.0",
             diffstat="12 files changed, 420 insertions(+), 30 deletions(-)",
             build_status={
@@ -57,25 +57,65 @@ class TestGenerateReleaseNotes(unittest.TestCase):
             live_web_status="Verified Online (HTTP 200)",
         )
 
-        self.assertIn("https://smart-queue-64d5f.web.app", md)
+        self.assertIn("# SmartQueue — Version 1.0.0", md)
+        self.assertIn("🚀 **Try SmartQueue Live**", md)
+        self.assertIn("[OPEN SMARTQUEUE APPLICATION](https://smart-queue-64d5f.web.app)", md)
+        self.assertIn("📱 **Download Android App**", md)
+        self.assertIn(
+            "[DOWNLOAD SMARTQUEUE APK](https://github.com/shashankbheemavarapu/Smart-Queue/releases/latest/download/SmartQueue.apk)",
+            md,
+        )
+        self.assertIn("💻 **Source Code**", md)
+        self.assertIn("**LIVE APPLICATION**", md)
+        self.assertIn("**ANDROID APK DOWNLOAD**", md)
+        self.assertIn("**PROJECT SOURCE**", md)
+        self.assertIn("**TEST REPORT**", md)
         self.assertIn("Verified Online (HTTP 200)", md)
-        self.assertIn(
-            "https://github.com/shashankbheemavarapu/Smart-Queue/releases/latest/download/SmartQueue.apk",
-            md,
-        )
-        self.assertIn(
-            "https://github.com/shashankbheemavarapu/Smart-Queue/releases/download/v1.0.0/SmartQueue.apk",
-            md,
-        )
-        self.assertIn("https://github.com/shashankbheemavarapu/Smart-Queue", md)
         self.assertIn("SmartQueue_Test_Report.xlsx", md)
         self.assertIn("## Android Installation Instructions", md)
-        self.assertIn("Allow from this source", md)
+        self.assertIn("## Automated Test & Quality Gate Results", md)
         self.assertIn("`v0.9.0..v1.0.0`", md)
         self.assertIn("12 files changed, 420 insertions(+), 30 deletions(-)", md)
-        self.assertIn("- 9638dc5 docs: record verified CI run", md)
+        self.assertIn("- 42699c8 ci(release): auto-include live URLs", md)
         self.assertIn("`NOT CONFIGURED`", md)
         self.assertIn("`PASS`: `72`, `FAIL`: `0`", md)
+
+    def test_upsert_release_links_preserves_existing_notes_and_is_idempotent(self) -> None:
+        legacy_notes = (
+            "## Quality Gate & Test Results\n\n"
+            "- Executed Tests: 72 passed\n\n"
+            "## Version Changes\n\n"
+            "- abc1234 Existing changelog entry\n"
+        )
+        once = rn.upsert_release_links(
+            tag_name="v1.0.0",
+            existing_body=legacy_notes,
+            live_web_status="Verified Online (HTTP 200)",
+        )
+        twice = rn.upsert_release_links(
+            tag_name="v1.0.0",
+            existing_body=once,
+            live_web_status="Verified Online (HTTP 200)",
+        )
+
+        self.assertEqual(once, twice)
+        self.assertEqual(twice.count("[OPEN SMARTQUEUE APPLICATION](https://smart-queue-64d5f.web.app)"), 1)
+        self.assertIn("## Quality Gate & Test Results", twice)
+        self.assertIn("- Executed Tests: 72 passed", twice)
+        self.assertIn("- abc1234 Existing changelog entry", twice)
+
+    def test_verify_release_markdown_rejects_swapped_live_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            notes = Path(tmp) / "bad.md"
+            notes.write_text(
+                "# SmartQueue — Version 1.0.0\n\n"
+                "[OPEN SMARTQUEUE APPLICATION](https://github.com/shashankbheemavarapu/Smart-Queue)\n",
+                encoding="utf-8",
+            )
+            errors = rn.verify_release_markdown(notes_path=notes)
+            joined = "\n".join(errors)
+            self.assertIn("Clickable Live Application Markdown link", joined)
+            self.assertIn("mistakenly replaced with repository or APK URL", joined)
 
     def test_verify_release_package_passes_when_assets_and_urls_align(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -106,7 +146,9 @@ class TestGenerateReleaseNotes(unittest.TestCase):
             notes = root / "release_notes.md"
             notes.write_text("# Incomplete notes\n", encoding="utf-8")
 
-            errors = rn.verify_release_package(notes_path=notes, apk_path=wrong_apk, report_path=xlsx)
+            errors = rn.verify_release_markdown(notes_path=notes) + rn.verify_release_package(
+                notes_path=notes, apk_path=wrong_apk, report_path=xlsx
+            )
             joined = "\n".join(errors)
             self.assertIn("APK filename mismatch", joined)
             self.assertIn("empty (0 bytes)", joined)
