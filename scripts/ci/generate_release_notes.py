@@ -251,9 +251,9 @@ def upsert_release_links(
         updated = marker_pattern.sub(f"{banner}\n\n", cleaned, count=1).strip()
         return updated + "\n"
 
-    # Strip an older un-fenced `# SmartQueue <tag>` + `## Official Links & Downloads` header if present.
+    # Strip an older un-fenced `# SmartQueue ...` links header if present while preserving About/Tests/Changes.
     legacy_header_pattern = re.compile(
-        r"^#\s+SmartQueue[^\n]*\n+(?:>[^\n]*\n+)?##\s+Official Links & Downloads\n+.*?(?=\n##\s+|\Z)",
+        r"^#\s+(?:🚀\s*)?SmartQueue[^\n]*\n+(?:>[^\n]*\n+)?##\s+(?:Official Links & Downloads|🌐\s*Live Application)\n+.*?(?=\n##\s+(?!🌐\s*Live Application|📱\s*Android Application|💻\s*Source Code|📊\s*Test Reports)|\Z)",
         flags=re.DOTALL,
     )
     cleaned = legacy_header_pattern.sub("", cleaned, count=1).lstrip()

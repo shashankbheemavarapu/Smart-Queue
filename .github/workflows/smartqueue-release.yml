@@ -62,6 +62,53 @@ jobs:
           flutter analyze --no-pub 2>&1 | tee reports/flutter_analyze.txt
           echo '{"status":"PASS","duration":"N/A"}' > reports/flutter_analyze_status.json
 
+      - name: Run Semgrep SAST scan
+        shell: bash
+        run: |
+          START_TS=$(date +%s)
+          python3 -m pip install --quiet semgrep
+          set +e
+          semgrep scan \
+            --config .semgrep/smartqueue_rules.yml \
+            --config p/secrets \
+            --config p/security-audit \
+            --metrics=off \
+            --exclude build \
+            --exclude .dart_tool \
+            --exclude coverage \
+            --exclude reports \
+            --json \
+            --output reports/semgrep.json \
+            . 2>&1 | tee reports/semgrep.log
+          SG_CODE=${PIPESTATUS[0]}
+          if [ ! -s reports/semgrep.json ]; then
+            echo "Retrying Semgrep SAST scan once after transient failure (exit=${SG_CODE})..."
+            sleep 5
+            semgrep scan \
+              --config .semgrep/smartqueue_rules.yml \
+              --config p/secrets \
+              --config p/security-audit \
+              --metrics=off \
+              --exclude build \
+              --exclude .dart_tool \
+              --exclude coverage \
+              --exclude reports \
+              --json \
+              --output reports/semgrep.json \
+              . 2>&1 | tee reports/semgrep.log
+            SG_CODE=${PIPESTATUS[0]}
+          fi
+          set -e
+          END_TS=$(date +%s)
+          DUR=$((END_TS - START_TS))
+          if [ -s reports/semgrep.json ]; then
+            echo "{\"status\":\"EXECUTED\",\"exit_code\":${SG_CODE},\"duration\":\"${DUR}s\"}" > reports/semgrep_status.json
+          else
+            echo "{\"status\":\"BLOCKED\",\"exit_code\":${SG_CODE},\"duration\":\"${DUR}s\",\"notes\":\"Semgrep failed to emit semgrep.json.\"}" > reports/semgrep_status.json
+            cat reports/semgrep.log || true
+            exit 1
+          fi
+
       - name: Run Flutter unit and widget tests
         shell: bash
         run: |
@@ -79,19 +126,6 @@ jobs:
             --syntax-status "$SYNTAX_CODE" \
             --report-out reports/functions_test_report.json \
             --status-out reports/functions_test_status.json 2>&1 | tee reports/functions_test.log
-
-      - name: Run Semgrep SAST scan
-        shell: bash
-        run: |
-          python3 -m pip install --quiet semgrep
-          semgrep scan \
-            --config .semgrep/smartqueue_rules.yml \
-            --config p/secrets \
-            --config p/security-audit \
-            --json \
-            --output reports/semgrep.json \
-            .
-          echo '{"status":"EXECUTED","exit_code":0,"duration":"N/A"}' > reports/semgrep_status.json
 
       - name: Install & Run Gitleaks & Trivy security scans
         shell: bash
@@ -122,12 +156,19 @@ jobs:
         run: |
           python3 - << 'PY'
           import json, pathlib, sys
-          sg = json.loads(pathlib.Path("reports/semgrep.json").read_text(encoding="utf-8"))
+          sg_path = pathlib.Path("reports/semgrep.json")
+          tv_path = pathlib.Path("reports/trivy_fs.json")
+          gl_path = pathlib.Path("reports/gitleaks.json")
+          for req in (sg_path, tv_path, gl_path):
+              if not req.exists():
+                  print(f"RELEASE BLOCKED: Missing security report {req}")
+                  sys.exit(1)
+          sg = json.loads(sg_path.read_text(encoding="utf-8"))
           for r in sg.get("results", []):
               if str((r.get("extra") or {}).get("severity", "")).upper() == "ERROR":
                   print("RELEASE BLOCKED: Semgrep ERROR finding:", r.get("check_id"))
                   sys.exit(1)
-          tv = json.loads(pathlib.Path("reports/trivy_fs.json").read_text(encoding="utf-8"))
+          tv = json.loads(tv_path.read_text(encoding="utf-8"))
           for tgt in tv.get("Results", []):
               for v in tgt.get("Vulnerabilities", []):
                   if str(v.get("Severity", "")).upper() in ("CRITICAL", "HIGH"):

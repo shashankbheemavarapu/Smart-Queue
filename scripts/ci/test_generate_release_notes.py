@@ -104,6 +104,30 @@ class TestGenerateReleaseNotes(unittest.TestCase):
         self.assertIn("- Executed Tests: 72 passed", twice)
         self.assertIn("- abc1234 Existing changelog entry", twice)
 
+    def test_upsert_cleans_double_wrapped_manual_v1_header_preserving_about(self) -> None:
+        manual_v1 = (
+            "# 🚀 SmartQueue v1.0.0\n\n"
+            "## 🌐 Live Application\n\n"
+            "[[OPEN SMARTQUEUE — USE THE LIVE APPLICATION](https://smart-queue-64d5f.web.app/)](https://smart-queue-64d5f.web.app)\n\n"
+            "## 📱 Android Application\n\n"
+            "[[Download SmartQueue APK](https://github.com/shashankbheemavarapu/Smart-Queue/releases/latest/download/SmartQueue.apk)](https://github.com/shashankbheemavarapu/Smart-Queue/releases/latest/download/SmartQueue.apk)\n\n"
+            "## 💻 Source Code\n\n"
+            "[[View SmartQueue on GitHub](https://github.com/shashankbheemavarapu/Smart-Queue)](https://github.com/shashankbheemavarapu/Smart-Queue)\n\n"
+            "## 📊 Test Reports\n\n"
+            "Download `SmartQueue_Test_Report.xlsx` from the release assets.\n\n"
+            "## About\n\n"
+            "SmartQueue is a multi-service queue and appointment management application.\n"
+        )
+        updated = rn.upsert_release_links(
+            tag_name="v1.0.0",
+            existing_body=manual_v1,
+            live_web_status="Verified Online (HTTP 200)",
+        )
+        self.assertNotIn("[[OPEN SMARTQUEUE", updated)
+        self.assertIn("[OPEN SMARTQUEUE APPLICATION](https://smart-queue-64d5f.web.app)", updated)
+        self.assertIn("## About", updated)
+        self.assertIn("SmartQueue is a multi-service queue and appointment management application.", updated)
+
     def test_verify_release_markdown_rejects_swapped_live_url(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             notes = Path(tmp) / "bad.md"
