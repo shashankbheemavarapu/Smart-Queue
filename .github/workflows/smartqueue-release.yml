@@ -290,12 +290,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p ci_reports release_pkg
-          find downloaded_release_inputs -type f -exec cp -f {} ci_reports/ \;
+          find downloaded_release_inputs -type f \( -name '*.json' -o -name '*.ndjson' -o -name '*.txt' -o -name '*.log' \) -exec cp -f {} ci_reports/ \;
           TAG_NAME="${GITHUB_REF_NAME}"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
             TAG_NAME="$INPUT_RELEASE_TAG"
           fi
-          export TAG_NAME
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           python scripts/ci/generate_test_report.py \
             --reports-dir ci_reports \
@@ -308,33 +307,35 @@ jobs:
             --branch "${TAG_NAME}" \
             --total-duration "Release ${TAG_NAME}"
 
-          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${TAG_NAME}$" | head -n 1 || true)
+          PREV_TAG=$(git tag --list "v[0-9]*" --sort=-v:refname | grep -Fxv "${TAG_NAME}" | head -n 1 || true)
           RANGE_ARG="HEAD"
           if [ -n "$PREV_TAG" ]; then
             RANGE_ARG="${PREV_TAG}..HEAD"
+            git diff --shortstat "$PREV_TAG" HEAD > release_pkg/diffstat.txt || true
+          else
+            COMMIT_CNT=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+            printf "%s commits in initial official release window\n" "$COMMIT_CNT" > release_pkg/diffstat.txt
           fi
           git log "$RANGE_ARG" --pretty=format:"- %h %s" -n 30 > release_pkg/commits.txt
 
-          python3 - << 'PY' > release_pkg/release_notes.md
-          import json, os, pathlib
-          tag_name = os.environ.get("TAG_NAME", "v1.0.0")
-          commits = pathlib.Path("release_pkg/commits.txt").read_text(encoding="utf-8", errors="replace").strip()
-          s = json.loads(pathlib.Path("release_pkg/summary.json").read_text(encoding="utf-8"))
-          sec = s["security"]
-          print(f"# SmartQueue {tag_name}\n")
-          print("## Verified Release Artifacts")
-          print("- **SmartQueue.apk** — Android ARM64 Release APK")
-          print("- **SmartQueue-web.zip** — Production Flutter Web bundle")
-          print("- **SmartQueue_Test_Report.xlsx** — Automated 10-sheet verification report")
-          print("- **SMARTQUEUE_FINAL_SUBMISSION_AUDIT.md** & **SMARTQUEUE_GITHUB_RELEASE_REPORT.md**\n")
-          print("## Quality Gate & Test Results")
-          print(f"- **Executed Tests:** {s['total_executed_tests']} (`PASS`: {s['passed']}, `FAIL`: {s['failed']}, `SKIPPED`: {s['skipped']}, `Pass %`: {s['pass_percentage']}%)")
-          print(f"- **Android ARM64 Build:** `{s['android_build_status']}` | **Production Web Build:** `{s['web_build_status']}`")
-          print(f"- **Security Scans:** `SAST={sec['sast_status']}`, `Gitleaks={sec['gitleaks_status']}`, `Trivy={sec['trivy_status']}` (`critical={sec['critical']}`, `high={sec['high']}`, `secrets={sec['secrets']}`)")
-          print(f"- **Workflow Run:** {s['workflow_run_url']}\n")
-          print("## Commits Included")
-          print(commits or "- Initial official release build")
-          PY
+          LIVE_WEB_HTTP=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "https://smart-queue-64d5f.web.app" || echo "000")
+          if [ "$LIVE_WEB_HTTP" = "200" ]; then
+            LIVE_WEB_STATUS="Verified Online (HTTP 200)"
+          elif [ "$LIVE_WEB_HTTP" = "000" ]; then
+            LIVE_WEB_STATUS="Check Unreachable From Runner"
+          else
+            LIVE_WEB_STATUS="HTTP ${LIVE_WEB_HTTP}"
+          fi
+
+          python scripts/ci/generate_release_notes.py \
+            --tag "${TAG_NAME}" \
+            --summary-json release_pkg/summary.json \
+            --commits-file release_pkg/commits.txt \
+            --previous-tag "${PREV_TAG}" \
+            --diffstat-file release_pkg/diffstat.txt \
+            --build-status-json ci_reports/build_status.json \
+            --live-web-status "${LIVE_WEB_STATUS}" \
+            --output release_pkg/release_notes.md
 
       - name: Verify mandatory release gates passed cleanly
         shell: bash
@@ -401,8 +402,10 @@ jobs:
           cp -f pub_assets/release-package/release_notes.md release_notes.md
           [ -f SMARTQUEUE_FINAL_SUBMISSION_AUDIT.md ] && cp -f SMARTQUEUE_FINAL_SUBMISSION_AUDIT.md release_files/
           [ -f SMARTQUEUE_GITHUB_RELEASE_REPORT.md ] && cp -f SMARTQUEUE_GITHUB_RELEASE_REPORT.md release_files/
-          test -s release_files/SmartQueue.apk
-          test -s release_files/SmartQueue_Test_Report.xlsx
+          python3 scripts/ci/generate_release_notes.py \
+            --verify-notes release_notes.md \
+            --apk-path release_files/SmartQueue.apk \
+            --report-path release_files/SmartQueue_Test_Report.xlsx
           ls -la release_files/
 
       - name: Publish GitHub Release with official assets
