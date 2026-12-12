@@ -172,26 +172,29 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
   }
 
   NearbyPlace get _asNearbyPlace => NearbyPlace(
-        placeId: widget.restaurant.id,
-        name: widget.restaurant.name,
-        address: widget.restaurant.location,
-        latitude: 0,
-        longitude: 0,
-        rating: widget.restaurant.rating,
-        userRatingsTotal: 0,
-        openNow: true,
-        category: 'Restaurant',
-        imageUrl: widget.restaurant.imageUrl,
-        avgWaitMinutes: widget.restaurant.waitTimeMinutes,
-      );
+    placeId: widget.restaurant.id,
+    name: widget.restaurant.name,
+    address: widget.restaurant.location,
+    latitude: 0,
+    longitude: 0,
+    rating: widget.restaurant.rating,
+    userRatingsTotal: 0,
+    openNow: true,
+    category: 'Restaurant',
+    imageUrl: widget.restaurant.imageUrl.isEmpty
+        ? null
+        : widget.restaurant.imageUrl,
+    avgWaitMinutes: widget.restaurant.waitTimeMinutes,
+  );
 
   Future<void> _loadBookmarkState() async {
     if (Firebase.apps.isEmpty) return;
     try {
       final saved = await ApiService.getSavedServices();
       if (!mounted) return;
-      final isSaved =
-          saved.any((item) => item['placeId'] == widget.restaurant.id);
+      final isSaved = saved.any(
+        (item) => item['placeId'] == widget.restaurant.id,
+      );
       setState(() => _isBookmarked = isSaved);
     } catch (_) {}
   }
@@ -494,20 +497,37 @@ class _RestaurantDetailsScreenState extends State<RestaurantDetailsScreen> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        CachedNetworkImage(
-          imageUrl: widget.restaurant.imageUrl,
-          fit: BoxFit.cover,
-          errorWidget: (context, url, error) => Container(
-            color: context.colors.iceBlue,
-            child: Center(
-              child: Icon(
-                Icons.restaurant_rounded,
-                size: 56,
-                color: context.colors.textSecondary,
+        widget.restaurant.imageUrl.startsWith('http')
+            ? CachedNetworkImage(
+                imageUrl: widget.restaurant.imageUrl,
+                fit: BoxFit.cover,
+                errorWidget: (context, url, error) => Container(
+                  color: context.colors.iceBlue,
+                  child: Center(
+                    child: Icon(
+                      Icons.restaurant_rounded,
+                      size: 56,
+                      color: context.colors.textSecondary,
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFFF97316), Color(0xFF9A3412)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: const Center(
+                  child: Icon(
+                    Icons.restaurant_rounded,
+                    size: 60,
+                    color: Colors.white54,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
         Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(

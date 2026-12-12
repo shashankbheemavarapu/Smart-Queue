@@ -18,16 +18,19 @@ class AuthException implements Exception {
 
 class AuthService {
   static const String _localOnboardingKey = 'onboarding_completed';
+  static const String _defaultGoogleServerClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+    defaultValue:
+        '989885937200-tvq8ojifvkb48g3as5mrb7o54rnm3ihq.apps.googleusercontent.com',
+  );
 
   final FirebaseAuth? _injectedAuth;
   final FirebaseFirestore? _injectedFirestore;
   bool _googleInitialized = false;
 
-  AuthService({
-    FirebaseAuth? auth,
-    FirebaseFirestore? firestore,
-  })  : _injectedAuth = auth,
-        _injectedFirestore = firestore;
+  AuthService({FirebaseAuth? auth, FirebaseFirestore? firestore})
+    : _injectedAuth = auth,
+      _injectedFirestore = firestore;
 
   bool get _isFirebaseReady => Firebase.apps.isNotEmpty;
 
@@ -73,8 +76,10 @@ class AuthService {
       final tokenResult = await user.getIdTokenResult();
       if (tokenResult.claims?['staff'] == true) return true;
       if (!_isFirebaseReady && _injectedFirestore == null) return false;
-      final staffSnap =
-          await _firestore.collection('staff_users').doc(user.uid).get();
+      final staffSnap = await _firestore
+          .collection('staff_users')
+          .doc(user.uid)
+          .get();
       return staffSnap.exists && staffSnap.data()?['active'] == true;
     } catch (_) {
       return false;
@@ -94,14 +99,15 @@ class AuthService {
         .doc(user.uid)
         .snapshots()
         .asyncMap((snap) async {
-      if (snap.exists && snap.data()?['active'] == true) return true;
-      try {
-        final tokenResult = await user.getIdTokenResult();
-        return tokenResult.claims?['staff'] == true;
-      } catch (_) {
-        return false;
-      }
-    }).handleError((_) => false);
+          if (snap.exists && snap.data()?['active'] == true) return true;
+          try {
+            final tokenResult = await user.getIdTokenResult();
+            return tokenResult.claims?['staff'] == true;
+          } catch (_) {
+            return false;
+          }
+        })
+        .handleError((_) => false);
   }
 
   Future<UserCredential> signUpWithEmail(
@@ -142,10 +148,7 @@ class AuthService {
     }
   }
 
-  Future<UserCredential> signInWithEmail(
-    String email,
-    String password,
-  ) async {
+  Future<UserCredential> signInWithEmail(String email, String password) async {
     _requireFirebase();
     try {
       final credential = await _auth.signInWithEmailAndPassword(
@@ -210,7 +213,10 @@ class AuthService {
         credential = await _auth.signInWithPopup(provider);
       } else {
         if (!_googleInitialized) {
-          await GoogleSignIn.instance.initialize();
+          final serverClientId = _defaultGoogleServerClientId.trim();
+          await GoogleSignIn.instance.initialize(
+            serverClientId: serverClientId.isEmpty ? null : serverClientId,
+          );
           _googleInitialized = true;
         }
         final account = await GoogleSignIn.instance.authenticate();
@@ -218,9 +224,10 @@ class AuthService {
         final authz = await account.authorizationClient.authorizationForScopes(
           const ['email', 'profile'],
         );
-        if (idToken == null && authz?.accessToken == null) {
+        if (idToken == null || idToken.isEmpty) {
           throw const AuthException(
-            'Google did not return valid authentication tokens.',
+            'Google did not return an ID token. Verify serverClientId and Android SHA-1/SHA-256 configuration in Firebase Console.',
+            code: 'clientConfigurationError',
           );
         }
         final oauthCredential = GoogleAuthProvider.credential(
@@ -243,15 +250,34 @@ class AuthService {
           code: 'popup-closed-by-user',
         );
       }
+      if (e.code == GoogleSignInExceptionCode.clientConfigurationError) {
+        throw AuthException(
+          'Google Sign-In OAuth configuration error on Android (${e.description ?? 'verify Web serverClientId and release/debug SHA-1 & SHA-256 fingerprints in Firebase Console'}).',
+          code: e.code.name,
+        );
+      }
+      if (e.code == GoogleSignInExceptionCode.providerConfigurationError ||
+          e.code == GoogleSignInExceptionCode.uiUnavailable) {
+        throw AuthException(
+          'Google Play Services is unavailable or needs updating (${e.description ?? e.code.name}).',
+          code: e.code.name,
+        );
+      }
+      final descLower = (e.description ?? '').toLowerCase();
+      if (descLower.contains('network') ||
+          descLower.contains('connection') ||
+          descLower.contains('timeout')) {
+        throw const AuthException(
+          'Network error during Google sign-in. Please check your internet connection.',
+          code: 'network-request-failed',
+        );
+      }
       throw AuthException(
         e.description ?? 'Google sign-in failed (${e.code.name}).',
         code: e.code.name,
       );
     } on FirebaseAuthException catch (e) {
-      throw AuthException(
-        mapAuthError(e, provider: 'Google'),
-        code: e.code,
-      );
+      throw AuthException(mapAuthError(e, provider: 'Google'), code: e.code);
     } on AuthException {
       rethrow;
     } catch (e) {
@@ -283,13 +309,10 @@ class AuthService {
     await markLocalOnboardingSeen();
     final uid = currentUserId;
     if (uid == null || !_isFirebaseReady) return;
-    await _firestore.collection('users').doc(uid).set(
-      {
-        'onboardingCompleted': true,
-        'updatedAt': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
-    );
+    await _firestore.collection('users').doc(uid).set({
+      'onboardingCompleted': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   Stream<Map<String, dynamic>?> watchUserProfile(String uid) {
@@ -308,7 +331,10 @@ class AuthService {
     final snap = await _firestore.collection('users').doc(user.uid).get();
     if (!snap.exists) {
       await _createOrUpdateUserDoc(user, createIfMissingOnly: true);
-      final refreshed = await _firestore.collection('users').doc(user.uid).get();
+      final refreshed = await _firestore
+          .collection('users')
+          .doc(user.uid)
+          .get();
       return refreshed.data();
     }
     return snap.data();
@@ -326,7 +352,8 @@ class AuthService {
     final payload = Map<String, dynamic>.from(updateData);
     payload['updatedAt'] = FieldValue.serverTimestamp();
 
-    final newName = payload['full_name']?.toString().trim() ??
+    final newName =
+        payload['full_name']?.toString().trim() ??
         payload['fullName']?.toString().trim();
     if (newName != null && newName.isNotEmpty) {
       payload['fullName'] = newName;
@@ -334,10 +361,10 @@ class AuthService {
       await user.updateDisplayName(newName);
     }
 
-    await _firestore.collection('users').doc(user.uid).set(
-          payload,
-          SetOptions(merge: true),
-        );
+    await _firestore
+        .collection('users')
+        .doc(user.uid)
+        .set(payload, SetOptions(merge: true));
 
     final updated = await _firestore.collection('users').doc(user.uid).get();
     return updated.data() ?? payload;
@@ -358,29 +385,26 @@ class AuthService {
     final resolvedName = (displayName != null && displayName.trim().isNotEmpty)
         ? displayName.trim()
         : (user.displayName?.trim().isNotEmpty == true
-            ? user.displayName!.trim()
-            : (user.isAnonymous
-                ? 'Guest User'
-                : (user.email?.split('@').first ?? 'SmartQueue User')));
+              ? user.displayName!.trim()
+              : (user.isAnonymous
+                    ? 'Guest User'
+                    : (user.email?.split('@').first ?? 'SmartQueue User')));
 
-    await docRef.set(
-      {
-        'uid': user.uid,
-        'fullName': resolvedName,
-        'full_name': resolvedName,
-        'email': user.email ?? '',
-        'phone': user.phoneNumber ?? '',
-        'photoUrl': user.photoURL,
-        'isAnonymous': user.isAnonymous,
-        'memberTier': user.isAnonymous ? 'Guest Access' : 'FastPass Member',
-        'geofenceEnabled': true,
-        'notificationsEnabled': true,
-        'onboardingCompleted': seenLocal,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
-    );
+    await docRef.set({
+      'uid': user.uid,
+      'fullName': resolvedName,
+      'full_name': resolvedName,
+      'email': user.email ?? '',
+      'phone': user.phoneNumber ?? '',
+      'photoUrl': user.photoURL,
+      'isAnonymous': user.isAnonymous,
+      'memberTier': user.isAnonymous ? 'Guest Access' : 'FastPass Member',
+      'geofenceEnabled': true,
+      'notificationsEnabled': true,
+      'onboardingCompleted': seenLocal,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   void _requireFirebase() {

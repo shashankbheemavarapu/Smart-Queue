@@ -24,7 +24,8 @@ void main() {
       );
       expect(
         AuthService.mapAuthError(
-            FirebaseAuthException(code: 'email-already-in-use')),
+          FirebaseAuthException(code: 'email-already-in-use'),
+        ),
         contains('already exists'),
       );
       expect(
@@ -33,12 +34,14 @@ void main() {
       );
       expect(
         AuthService.mapAuthError(
-            FirebaseAuthException(code: 'popup-closed-by-user')),
+          FirebaseAuthException(code: 'popup-closed-by-user'),
+        ),
         contains('closed'),
       );
       expect(
         AuthService.mapAuthError(
-            FirebaseAuthException(code: 'network-request-failed')),
+          FirebaseAuthException(code: 'network-request-failed'),
+        ),
         contains('Network'),
       );
     });
@@ -65,7 +68,10 @@ void main() {
         'id': 102,
         'lat': 13.09,
         'lon': 80.28,
-        'tags': {'name': 'Kapaleeshwarar Temple', 'amenity': 'place_of_worship'},
+        'tags': {
+          'name': 'Kapaleeshwarar Temple',
+          'amenity': 'place_of_worship',
+        },
       }, 'All');
       expect(temple.category, 'Temple');
 
@@ -124,117 +130,116 @@ void main() {
       expect(booking.tokenNumber, 'T-1');
     });
 
-    test('BookingRepository validates past dates/slots and prevents duplicates',
-        () {
-      final now = DateTime(2026, 12, 9, 15, 0);
-      expect(
-        () => BookingRepository.validateBookingSlot(
-          placeId: 'node/123',
-          bookingDate: DateTime(2026, 12, 8),
-          timeSlot: '11:00 AM',
-          now: now,
-        ),
-        throwsA(isA<BookingException>()),
-      );
-      expect(
-        () => BookingRepository.validateBookingSlot(
+    test(
+      'BookingRepository validates past dates/slots and prevents duplicates',
+      () {
+        final now = DateTime(2026, 12, 9, 15, 0);
+        expect(
+          () => BookingRepository.validateBookingSlot(
+            placeId: 'node/123',
+            bookingDate: DateTime(2026, 12, 8),
+            timeSlot: '11:00 AM',
+            now: now,
+          ),
+          throwsA(isA<BookingException>()),
+        );
+        expect(
+          () => BookingRepository.validateBookingSlot(
+            placeId: 'node/123',
+            bookingDate: DateTime(2026, 12, 9),
+            timeSlot: '11:00 AM',
+            now: now,
+          ),
+          throwsA(isA<BookingException>()),
+        );
+        // Future slot on the same day or tomorrow succeeds.
+        BookingRepository.validateBookingSlot(
           placeId: 'node/123',
           bookingDate: DateTime(2026, 12, 9),
-          timeSlot: '11:00 AM',
+          timeSlot: '04:30 PM',
           now: now,
-        ),
-        throwsA(isA<BookingException>()),
-      );
-      // Future slot on the same day or tomorrow succeeds.
-      BookingRepository.validateBookingSlot(
-        placeId: 'node/123',
-        bookingDate: DateTime(2026, 12, 9),
-        timeSlot: '04:30 PM',
-        now: now,
-      );
+        );
 
-      final existing = [
-        BookingModel(
-          bookingId: 'b1',
-          userId: 'u1',
-          placeId: 'node_123',
-          placeName: 'Temple',
-          bookingType: 'temple_darshan',
-          tierOrTable: 'Special Darshan',
-          bookingDate: DateTime(2026, 12, 10),
-          timeSlot: '11:00 AM',
-          partySize: 1,
-          tokenNumber: 'T-1',
-          status: 'confirmed',
-          amount: 200,
-          createdAt: now,
-        ),
-      ];
-      expect(
-        BookingRepository.hasDuplicateSlotBooking(
-          existingBookings: existing,
-          placeId: 'node/123',
-          bookingType: 'temple_darshan',
-          bookingDate: DateTime(2026, 12, 10),
-          timeSlot: '11:00 AM',
-        ),
-        isTrue,
-      );
-      expect(
-        BookingRepository.hasDuplicateSlotBooking(
-          existingBookings: existing,
-          placeId: 'node/123',
-          bookingType: 'temple_darshan',
-          bookingDate: DateTime(2026, 12, 10),
-          timeSlot: '2:00 PM',
-        ),
-        isFalse,
-      );
-
-      expect(
-        BookingRepository.friendlyErrorMessage(
-          FirebaseException(
-            plugin: 'cloud_firestore',
-            code: 'permission-denied',
+        final existing = [
+          BookingModel(
+            bookingId: 'b1',
+            userId: 'u1',
+            placeId: 'node_123',
+            placeName: 'Temple',
+            bookingType: 'temple_darshan',
+            tierOrTable: 'Special Darshan',
+            bookingDate: DateTime(2026, 12, 10),
+            timeSlot: '11:00 AM',
+            partySize: 1,
+            tokenNumber: 'T-1',
+            status: 'confirmed',
+            amount: 200,
+            createdAt: now,
           ),
-        ),
-        contains('permission denied'),
-      );
-    });
+        ];
+        expect(
+          BookingRepository.hasDuplicateSlotBooking(
+            existingBookings: existing,
+            placeId: 'node/123',
+            bookingType: 'temple_darshan',
+            bookingDate: DateTime(2026, 12, 10),
+            timeSlot: '11:00 AM',
+          ),
+          isTrue,
+        );
+        expect(
+          BookingRepository.hasDuplicateSlotBooking(
+            existingBookings: existing,
+            placeId: 'node/123',
+            bookingType: 'temple_darshan',
+            bookingDate: DateTime(2026, 12, 10),
+            timeSlot: '2:00 PM',
+          ),
+          isFalse,
+        );
+
+        expect(
+          BookingRepository.friendlyErrorMessage(
+            FirebaseException(
+              plugin: 'cloud_firestore',
+              code: 'permission-denied',
+            ),
+          ),
+          contains('permission denied'),
+        );
+      },
+    );
   });
 
   group('Phase 2 Auth UI', () {
-    testWidgets('LoginScreen exposes Phase 2 auth controls without hardcoded demo password text',
-        (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1280, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+    testWidgets(
+      'LoginScreen exposes Phase 2 auth controls without hardcoded demo password text',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const LoginScreen(),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpWidget(
+          MaterialApp(theme: AppTheme.lightTheme, home: const LoginScreen()),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('Forgot Password?'), findsOneWidget);
-      expect(find.text('Sign in with Google'), findsOneWidget);
-      expect(find.text('Continue as Guest'), findsOneWidget);
-      expect(find.text('Try demo account'), findsOneWidget);
-      expect(find.text('Create account'), findsOneWidget);
-      expect(find.text('Password: demo'), findsNothing);
-    });
+        expect(find.text('Forgot Password?'), findsOneWidget);
+        expect(find.text('Sign in with Google'), findsOneWidget);
+        expect(find.text('Continue as Guest'), findsOneWidget);
+        expect(find.text('Try demo account'), findsOneWidget);
+        expect(find.text('Create account'), findsOneWidget);
+        expect(find.text('Password: demo'), findsNothing);
+      },
+    );
 
-    testWidgets('SignupScreen validates required fields and terms',
-        (tester) async {
+    testWidgets('SignupScreen validates required fields and terms', (
+      tester,
+    ) async {
       await tester.binding.setSurfaceSize(const Size(420, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const SignupScreen(),
-        ),
+        MaterialApp(theme: AppTheme.lightTheme, home: const SignupScreen()),
       );
       await tester.pump(const Duration(milliseconds: 200));
 

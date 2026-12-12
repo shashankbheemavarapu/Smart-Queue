@@ -7,7 +7,8 @@ class HospitalTokenModel {
   final String patientName;
   final String department;
   final String tokenNumber;
-  final String queueStatus; // e.g., "waiting", "active", "completed", "cancelled"
+  final String
+  queueStatus; // e.g., "waiting", "active", "completed", "cancelled"
   final int estimatedTime;
   final String qrCode;
   final DateTime createdAt;
@@ -25,7 +26,10 @@ class HospitalTokenModel {
     required this.createdAt,
   });
 
-  factory HospitalTokenModel.fromJson(Map<String, dynamic> json, String documentId) {
+  factory HospitalTokenModel.fromJson(
+    Map<String, dynamic> json,
+    String documentId,
+  ) {
     return HospitalTokenModel(
       tokenId: documentId,
       userId: json['userId'] ?? '',

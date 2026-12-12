@@ -41,8 +41,7 @@ class QueueDocumentModel {
     final issued = (data['lastIssuedNumber'] as num?)?.toInt() ?? 0;
     final serving = (data['nowServingNumber'] as num?)?.toInt() ?? 0;
     final rawWaiting = (data['waitingCount'] as num?)?.toInt();
-    final computedWaiting =
-        rawWaiting ?? (issued - serving).clamp(0, 1000000);
+    final computedWaiting = rawWaiting ?? (issued - serving).clamp(0, 1000000);
     return QueueDocumentModel(
       placeId: docId,
       rawPlaceId: (data['rawPlaceId'] as String?) ?? docId,
@@ -101,15 +100,13 @@ class QueueTokenModel {
 
   bool get isActive => status == 'waiting' || status == 'serving';
 
-  factory QueueTokenModel.fromFirestore(
-    Map<String, dynamic> data,
-    String id,
-  ) {
+  factory QueueTokenModel.fromFirestore(Map<String, dynamic> data, String id) {
     return QueueTokenModel(
       tokenId: id,
       userId: (data['userId'] as String?) ?? '',
       placeId: (data['placeId'] as String?) ?? '',
-      rawPlaceId: (data['rawPlaceId'] as String?) ?? (data['placeId'] as String? ?? ''),
+      rawPlaceId:
+          (data['rawPlaceId'] as String?) ?? (data['placeId'] as String? ?? ''),
       placeName: (data['placeName'] as String?) ?? 'Service Queue',
       category: (data['category'] as String?) ?? 'Service',
       queueType: (data['queueType'] as String?) ?? 'General',
@@ -122,8 +119,7 @@ class QueueTokenModel {
       patientName: (data['patientName'] as String?) ?? 'Guest',
       cancelReason: data['cancelReason'] as String?,
       kitchenStatus: data['kitchenStatus'] as String?,
-      createdAt:
-          (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
 

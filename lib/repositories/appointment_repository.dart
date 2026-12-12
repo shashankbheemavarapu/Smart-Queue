@@ -13,8 +13,8 @@ class AppointmentRepository {
   AppointmentRepository({
     FirebaseFirestore? firestore,
     AuthService? authService,
-  })  : _injectedFirestore = firestore,
-        _authService = authService ?? AuthService();
+  }) : _injectedFirestore = firestore,
+       _authService = authService ?? AuthService();
 
   bool get _isReady => Firebase.apps.isNotEmpty || _injectedFirestore != null;
 
@@ -59,10 +59,12 @@ class AppointmentRepository {
     return existing.any((a) {
       if (a.bookingStatus.toLowerCase() == 'cancelled') return false;
       if (a.placeId != safePlaceId) return false;
-      final sameDay = a.appointmentDate.year == appointmentDate.year &&
+      final sameDay =
+          a.appointmentDate.year == appointmentDate.year &&
           a.appointmentDate.month == appointmentDate.month &&
           a.appointmentDate.day == appointmentDate.day;
-      return sameDay && a.appointmentTime.trim().toLowerCase() == normalizedSlot;
+      return sameDay &&
+          a.appointmentTime.trim().toLowerCase() == normalizedSlot;
     });
   }
 
@@ -100,8 +102,9 @@ class AppointmentRepository {
           .collection('appointments')
           .where('userId', isEqualTo: uid)
           .get();
-      final existing = existingSnap.docs
-          .map((d) => AppointmentModel.fromJson(d.data(), d.id));
+      final existing = existingSnap.docs.map(
+        (d) => AppointmentModel.fromJson(d.data(), d.id),
+      );
       if (hasDuplicateAppointmentSlot(
         existing: existing,
         placeId: safePlaceId,
@@ -159,8 +162,7 @@ class AppointmentRepository {
             });
           } else {
             final data = queueSnap.data() ?? <String, dynamic>{};
-            final prevIssued =
-                (data['lastIssuedNumber'] as num?)?.toInt() ?? 0;
+            final prevIssued = (data['lastIssuedNumber'] as num?)?.toInt() ?? 0;
             final prevWaiting = (data['waitingCount'] as num?)?.toInt() ?? 0;
             nowServing = (data['nowServingNumber'] as num?)?.toInt() ?? 0;
             avgMinutes = (data['avgServiceMinutes'] as num?)?.toInt() ?? 10;
@@ -303,12 +305,15 @@ class AppointmentRepository {
               : null;
           final lockRef = queueRef?.collection('active_users').doc(uid);
 
-          final tokenSnap =
-              tokenRef != null ? await transaction.get(tokenRef) : null;
-          final queueSnap =
-              queueRef != null ? await transaction.get(queueRef) : null;
-          final lockSnap =
-              lockRef != null ? await transaction.get(lockRef) : null;
+          final tokenSnap = tokenRef != null
+              ? await transaction.get(tokenRef)
+              : null;
+          final queueSnap = queueRef != null
+              ? await transaction.get(queueRef)
+              : null;
+          final lockSnap = lockRef != null
+              ? await transaction.get(lockRef)
+              : null;
 
           transaction.update(apptRef, {
             'bookingStatus': 'cancelled',
@@ -340,8 +345,9 @@ class AppointmentRepository {
                 (queueSnap.data()!['waitingCount'] as num?)?.toInt() ?? 0;
             if (prevWaiting >= 1) {
               transaction.update(queueRef, {
-                'waitingCount':
-                    QueueRepository.decrementedWaitingCount(prevWaiting),
+                'waitingCount': QueueRepository.decrementedWaitingCount(
+                  prevWaiting,
+                ),
                 'lastCancelledTokenId': matchingTokenId,
                 'updatedAt': FieldValue.serverTimestamp(),
               });
@@ -376,11 +382,11 @@ class AppointmentRepository {
         .where('userId', isEqualTo: uid)
         .snapshots()
         .map((snap) {
-      final list = snap.docs
-          .map((d) => AppointmentModel.fromJson(d.data(), d.id))
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
+          final list = snap.docs
+              .map((d) => AppointmentModel.fromJson(d.data(), d.id))
+              .toList();
+          list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return list;
+        });
   }
 }

@@ -34,32 +34,38 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final List<OnboardingData> _pages = [
     OnboardingData(
       title: 'Real-time Hospital Queues',
-      description: 'Book appointments and track live queue status at nearby hospitals to save precious time.',
+      description:
+          'Book appointments and track live queue status at nearby hospitals to save precious time.',
       icon: FontAwesomeIcons.hospitalUser,
     ),
     OnboardingData(
       title: 'Smart Temple Darshan',
-      description: 'Check crowd levels and book digital tokens for VIP or free darshan at popular temples.',
+      description:
+          'Check crowd levels and book digital tokens for VIP or free darshan at popular temples.',
       icon: FontAwesomeIcons.om,
     ),
     OnboardingData(
       title: 'Hassle-free Govt Offices',
-      description: 'Generate tokens for government services and track your turn from anywhere.',
+      description:
+          'Generate tokens for government services and track your turn from anywhere.',
       icon: FontAwesomeIcons.buildingColumns,
     ),
     OnboardingData(
       title: 'Restaurant Waiting',
-      description: 'Join the waitlist for top restaurants and get notified when your table is ready.',
+      description:
+          'Join the waitlist for top restaurants and get notified when your table is ready.',
       icon: FontAwesomeIcons.utensils,
     ),
     OnboardingData(
       title: 'Bus Pass Centers',
-      description: 'Skip the long lines. Book your slot for bus pass renewal with our digital token system.',
+      description:
+          'Skip the long lines. Book your slot for bus pass renewal with our digital token system.',
       icon: FontAwesomeIcons.bus,
     ),
     OnboardingData(
       title: 'AI Queue Prediction',
-      description: 'Our AI analyzes crowd patterns to recommend the best time to visit any service.',
+      description:
+          'Our AI analyzes crowd patterns to recommend the best time to visit any service.',
       icon: FontAwesomeIcons.brain,
     ),
   ];
@@ -73,85 +79,90 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [context.colors.background, context.colors.cardBackground],
+                colors: [
+                  context.colors.background,
+                  context.colors.cardBackground,
+                ],
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
               ),
             ),
           ),
-          
+
           SafeArea(
             child: ResponsiveCenter(
               maxWidth: 680,
               applyHorizontalPadding: false,
               child: Column(
                 children: [
-                // Skip Button
-                Align(
-                  alignment: Alignment.topRight,
-                  child: TextButton(
-                    onPressed: () => _navigateToLogin(),
-                    child: Text(
-                      'Skip',
-                      style: TextStyle(
-                        color: context.colors.textSecondary,
-                        fontWeight: FontWeight.bold,
+                  // Skip Button
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: TextButton(
+                      onPressed: () => _navigateToLogin(),
+                      child: Text(
+                        'Skip',
+                        style: TextStyle(
+                          color: context.colors.textSecondary,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                
-                // Page View
-                Expanded(
-                  child: PageView.builder(
-                    controller: _controller,
-                    onPageChanged: (index) {
-                      setState(() {
-                        _currentPage = index;
-                      });
-                    },
-                    itemCount: _pages.length,
-                    itemBuilder: (context, index) {
-                      return _buildPage(_pages[index]);
-                    },
+
+                  // Page View
+                  Expanded(
+                    child: PageView.builder(
+                      controller: _controller,
+                      onPageChanged: (index) {
+                        setState(() {
+                          _currentPage = index;
+                        });
+                      },
+                      itemCount: _pages.length,
+                      itemBuilder: (context, index) {
+                        return _buildPage(_pages[index]);
+                      },
+                    ),
                   ),
-                ),
-                
-                // Bottom Controls
-                Padding(
-                  padding: const EdgeInsets.all(32.0),
-                  child: Column(
-                    children: [
-                      SmoothPageIndicator(
-                        controller: _controller,
-                        count: _pages.length,
-                        effect: ExpandingDotsEffect(
-                          activeDotColor: context.colors.primary,
-                          dotColor: context.colors.iceBlue,
-                          dotHeight: 8,
-                          dotWidth: 8,
-                          expansionFactor: 4,
+
+                  // Bottom Controls
+                  Padding(
+                    padding: const EdgeInsets.all(32.0),
+                    child: Column(
+                      children: [
+                        SmoothPageIndicator(
+                          controller: _controller,
+                          count: _pages.length,
+                          effect: ExpandingDotsEffect(
+                            activeDotColor: context.colors.primary,
+                            dotColor: context.colors.iceBlue,
+                            dotHeight: 8,
+                            dotWidth: 8,
+                            expansionFactor: 4,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 32),
-                      GlowingButton(
-                        text: _currentPage == _pages.length - 1 ? 'Get Started' : 'Next',
-                        onPressed: () {
-                          if (_currentPage == _pages.length - 1) {
-                            _navigateToLogin();
-                          } else {
-                            _controller.nextPage(
-                              duration: const Duration(milliseconds: 300),
-                              curve: Curves.easeIn,
-                            );
-                          }
-                        },
-                      ),
-                    ],
+                        SizedBox(height: 32),
+                        GlowingButton(
+                          text: _currentPage == _pages.length - 1
+                              ? 'Get Started'
+                              : 'Next',
+                          onPressed: () {
+                            if (_currentPage == _pages.length - 1) {
+                              _navigateToLogin();
+                            } else {
+                              _controller.nextPage(
+                                duration: const Duration(milliseconds: 300),
+                                curve: Curves.easeIn,
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
             ),
           ),
         ],
@@ -193,32 +204,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     color: context.colors.iceBlue.withOpacity(0.5),
                   ),
                 ),
-                Icon(
-                  data.icon,
-                  size: 80,
-                  color: context.colors.primary,
-                ),
+                Icon(data.icon, size: 80, color: context.colors.primary),
               ],
             ),
           ),
           SizedBox(height: 48),
-          
+
           Text(
             data.title,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 26,
-                ),
+              fontWeight: FontWeight.bold,
+              fontSize: 26,
+            ),
           ),
           SizedBox(height: 16),
           Text(
             data.description,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: context.colors.textSecondary,
-                  height: 1.5,
-                ),
+              color: context.colors.textSecondary,
+              height: 1.5,
+            ),
           ),
         ],
       ),
@@ -247,9 +254,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       widget.onCompleted!();
       return;
     }
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-    );
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
   }
 }
 

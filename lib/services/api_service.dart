@@ -43,15 +43,17 @@ class ApiService {
     try {
       final tokens = await _queueRepo.watchMyTokens().first;
       return tokens
-          .map((t) => {
-                'id': t.tokenId,
-                'title': t.placeName,
-                'category': t.category,
-                'status': t.status.toUpperCase(),
-                'token_number': t.tokenNumber,
-                'wait_time': '${t.estimatedWaitMinutes}m',
-                'date_str': DateFormat('MMM d, h:mm a').format(t.createdAt),
-              })
+          .map(
+            (t) => {
+              'id': t.tokenId,
+              'title': t.placeName,
+              'category': t.category,
+              'status': t.status.toUpperCase(),
+              'token_number': t.tokenNumber,
+              'wait_time': '${t.estimatedWaitMinutes}m',
+              'date_str': DateFormat('MMM d, h:mm a').format(t.createdAt),
+            },
+          )
           .toList();
     } catch (_) {
       return [];
@@ -158,7 +160,8 @@ class ApiService {
       final queues = await _queueRepo.watchAllQueues(limit: 10).first;
       if (queues.isEmpty) return null;
       queues.sort(
-        (a, b) => a.estimatedWaitingMinutes.compareTo(b.estimatedWaitingMinutes),
+        (a, b) =>
+            a.estimatedWaitingMinutes.compareTo(b.estimatedWaitingMinutes),
       );
       final best = queues.first;
       return {
@@ -177,53 +180,19 @@ class ApiService {
   // ── Personal Analytics computed from user's Firestore docs ─────────────────
   static Future<Map<String, dynamic>> getDashboardStats() async {
     try {
-      final tokens = await _queueRepo.watchMyTokens().first;
-      final appointments = await _appointmentRepo.watchMyAppointments().first;
-      final bookings = await _bookingRepo.watchMyBookings().first;
-
-      final totalJoined = tokens.length + appointments.length + bookings.length;
-      final totalMinutesSaved = tokens.fold<int>(
-            0,
-            (acc, t) => acc + t.estimatedWaitMinutes,
-          ) +
-          (appointments.length * 20) +
-          (bookings.length * 15);
-
-      final countsByCat = <String, int>{};
-      for (final t in tokens) {
-        countsByCat[t.category] = (countsByCat[t.category] ?? 0) + 1;
-      }
-      for (final a in appointments) {
-        countsByCat[a.category] = (countsByCat[a.category] ?? 0) + 1;
-      }
-      for (final b in bookings) {
-        final label = b.bookingType == 'temple_darshan' ? 'Temple' : 'Restaurant';
-        countsByCat[label] = (countsByCat[label] ?? 0) + 1;
-      }
-
-      String mostVisited = 'None yet';
-      int topCount = 0;
-      countsByCat.forEach((cat, catCount) {
-        if (catCount > topCount) {
-          topCount = catCount;
-          mostVisited = cat;
-        }
-      });
-
-      final avgMinutes = totalJoined == 0
-          ? 0
-          : (totalMinutesSaved / totalJoined).round();
-
-      return {
-        'queues_joined': totalJoined,
-        'time_saved': totalMinutesSaved >= 60
-            ? '${(totalMinutesSaved / 60).toStringAsFixed(1)}h'
-            : '${totalMinutesSaved}m',
-        'time_saved_minutes': totalMinutesSaved,
-        'most_visited': mostVisited,
-        'avg_duration': '${avgMinutes}m',
-        'ai_score': (totalJoined * 12).clamp(0, 100),
-      };
+      final results = await Future.wait<dynamic>([
+        _queueRepo.watchMyTokens().first,
+        _appointmentRepo.watchMyAppointments().first,
+        _bookingRepo.watchMyBookings().first,
+      ]);
+      final tokens = results[0] as List<dynamic>;
+      final appointments = results[1] as List<dynamic>;
+      final bookings = results[2] as List<dynamic>;
+      return computeDashboardStatsFromLists(
+        tokens: tokens,
+        appointments: appointments,
+        bookings: bookings,
+      );
     } catch (_) {
       return {
         'queues_joined': 0,
@@ -234,6 +203,60 @@ class ApiService {
         'ai_score': 0,
       };
     }
+  }
+
+  static Map<String, dynamic> computeDashboardStatsFromLists({
+    required List<dynamic> tokens,
+    required List<dynamic> appointments,
+    required List<dynamic> bookings,
+  }) {
+    final totalJoined = tokens.length + appointments.length + bookings.length;
+    final totalMinutesSaved =
+        tokens.fold<int>(
+          0,
+          (acc, t) => acc + ((t.estimatedWaitMinutes as num?)?.toInt() ?? 0),
+        ) +
+        (appointments.length * 20) +
+        (bookings.length * 15);
+
+    final countsByCat = <String, int>{};
+    for (final t in tokens) {
+      final cat = t.category?.toString() ?? 'Queue';
+      countsByCat[cat] = (countsByCat[cat] ?? 0) + 1;
+    }
+    for (final a in appointments) {
+      final cat = a.category?.toString() ?? 'Appointment';
+      countsByCat[cat] = (countsByCat[cat] ?? 0) + 1;
+    }
+    for (final b in bookings) {
+      final bType = b.bookingType?.toString() ?? '';
+      final label = bType == 'temple_darshan' ? 'Temple' : 'Restaurant';
+      countsByCat[label] = (countsByCat[label] ?? 0) + 1;
+    }
+
+    String mostVisited = 'None yet';
+    int topCount = 0;
+    countsByCat.forEach((cat, catCount) {
+      if (catCount > topCount) {
+        topCount = catCount;
+        mostVisited = cat;
+      }
+    });
+
+    final avgMinutes = totalJoined == 0
+        ? 0
+        : (totalMinutesSaved / totalJoined).round();
+
+    return {
+      'queues_joined': totalJoined,
+      'time_saved': totalMinutesSaved >= 60
+          ? '${(totalMinutesSaved / 60).toStringAsFixed(1)}h'
+          : '${totalMinutesSaved}m',
+      'time_saved_minutes': totalMinutesSaved,
+      'most_visited': mostVisited,
+      'avg_duration': '${avgMinutes}m',
+      'ai_score': (totalJoined * 12).clamp(0, 100),
+    };
   }
 
   // ── AI QueueBot: Cloud Function + transparent rule-based fallback ───────────
@@ -291,7 +314,9 @@ class ApiService {
       };
     }
 
-    if (q.contains('emergency') || q.contains('priority') || q.contains('urgent')) {
+    if (q.contains('emergency') ||
+        q.contains('priority') ||
+        q.contains('urgent')) {
       return {
         'reply':
             'For urgent hospital care, open the Hospital Details screen and tap the red "Emergency Priority Token" card. It creates an `EMERGENCY-E` priority token in Firestore immediately.\n\n'
@@ -301,29 +326,42 @@ class ApiService {
     }
 
     String categoryHint = '';
-    if (q.contains('hospital') || q.contains('clinic') || q.contains('doctor')) {
+    if (q.contains('hospital') ||
+        q.contains('clinic') ||
+        q.contains('doctor')) {
       categoryHint = 'hospital';
     } else if (q.contains('temple') || q.contains('darshan')) {
       categoryHint = 'temple';
-    } else if (q.contains('dining') || q.contains('restaurant') || q.contains('food')) {
+    } else if (q.contains('dining') ||
+        q.contains('restaurant') ||
+        q.contains('food')) {
       categoryHint = 'restaurant';
-    } else if (q.contains('govt') || q.contains('rto') || q.contains('office')) {
+    } else if (q.contains('govt') ||
+        q.contains('rto') ||
+        q.contains('office')) {
       categoryHint = 'govt';
     }
 
     final matching = categoryHint.isEmpty
         ? queues
         : queues
-            .where((item) => item.category.toLowerCase().contains(categoryHint))
-            .toList();
+              .where(
+                (item) => item.category.toLowerCase().contains(categoryHint),
+              )
+              .toList();
 
     final list = matching.isNotEmpty ? matching : queues;
     if (list.isNotEmpty) {
       list.sort(
-        (a, b) => a.estimatedWaitingMinutes.compareTo(b.estimatedWaitingMinutes),
+        (a, b) =>
+            a.estimatedWaitingMinutes.compareTo(b.estimatedWaitingMinutes),
       );
-      final top = list.take(3).map((item) =>
-          '• ${item.placeName} (${item.category}): ~${item.estimatedWaitingMinutes}m wait, ${item.waitingCount} waiting (serving ${item.nowServingToken})');
+      final top = list
+          .take(3)
+          .map(
+            (item) =>
+                '• ${item.placeName} (${item.category}): ~${item.estimatedWaitingMinutes}m wait, ${item.waitingCount} waiting (serving ${item.nowServingToken})',
+          );
       return {
         'reply':
             'Live queue snapshot from Firestore:\n${top.join('\n')}\n\n'

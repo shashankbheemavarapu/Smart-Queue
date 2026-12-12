@@ -8,8 +8,8 @@ class AppointmentService {
   AppointmentService({
     AppointmentRepository? appointmentRepository,
     QueueRepository? queueRepository,
-  })  : _appointmentRepo = appointmentRepository ?? AppointmentRepository(),
-        _queueRepo = queueRepository ?? QueueRepository();
+  }) : _appointmentRepo = appointmentRepository ?? AppointmentRepository(),
+       _queueRepo = queueRepository ?? QueueRepository();
 
   Future<String> bookAppointment({
     required String placeId,
@@ -83,16 +83,18 @@ class AppointmentService {
   Future<List<Map<String, dynamic>>> getAppointments() async {
     final list = await _appointmentRepo.watchMyAppointments().first;
     return list
-        .map((a) => {
-              'id': a.appointmentId,
-              'placeId': a.placeId,
-              'placeName': a.placeName,
-              'hospital_name': a.placeName,
-              'appointment_date': a.appointmentDate.toIso8601String(),
-              'appointment_time': a.appointmentTime,
-              'token_number': a.tokenNumber,
-              'status': a.bookingStatus,
-            })
+        .map(
+          (a) => {
+            'id': a.appointmentId,
+            'placeId': a.placeId,
+            'placeName': a.placeName,
+            'hospital_name': a.placeName,
+            'appointment_date': a.appointmentDate.toIso8601String(),
+            'appointment_time': a.appointmentTime,
+            'token_number': a.tokenNumber,
+            'status': a.bookingStatus,
+          },
+        )
         .toList();
   }
 }

@@ -9,11 +9,9 @@ class QueueRepository {
   final FirebaseFirestore? _injectedFirestore;
   final AuthService _authService;
 
-  QueueRepository({
-    FirebaseFirestore? firestore,
-    AuthService? authService,
-  })  : _injectedFirestore = firestore,
-        _authService = authService ?? AuthService();
+  QueueRepository({FirebaseFirestore? firestore, AuthService? authService})
+    : _injectedFirestore = firestore,
+      _authService = authService ?? AuthService();
 
   bool get _isReady => Firebase.apps.isNotEmpty || _injectedFirestore != null;
 
@@ -21,8 +19,7 @@ class QueueRepository {
       _injectedFirestore ?? FirebaseFirestore.instance;
 
   /// Converts arbitrary place IDs (e.g. `node/12345`) into valid Firestore doc IDs.
-  static String docIdFor(String placeId) =>
-      placeId.trim().replaceAll('/', '_');
+  static String docIdFor(String placeId) => placeId.trim().replaceAll('/', '_');
 
   static String _prefixFor(String category, bool isEmergency) {
     if (isEmergency) return 'EMERGENCY-E';
@@ -75,8 +72,9 @@ class QueueRepository {
           .collection('tokens')
           .where('userId', isEqualTo: uid)
           .get();
-      final existingTokens = existingSnap.docs
-          .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id));
+      final existingTokens = existingSnap.docs.map(
+        (d) => QueueTokenModel.fromFirestore(d.data(), d.id),
+      );
       final active = findActiveTokenForPlace(existingTokens, safePlaceId);
       if (active != null) {
         throw BookingException(
@@ -86,7 +84,9 @@ class QueueRepository {
     } on BookingException {
       rethrow;
     } catch (e, st) {
-      debugPrint('QueueRepository.joinQueue duplicate pre-check failed: $e\n$st');
+      debugPrint(
+        'QueueRepository.joinQueue duplicate pre-check failed: $e\n$st',
+      );
       throw BookingException(BookingRepository.friendlyErrorMessage(e));
     }
 
@@ -166,8 +166,7 @@ class QueueRepository {
                 'This queue is currently $qStatus and not accepting new tokens.',
               );
             }
-            final prevIssued =
-                (data['lastIssuedNumber'] as num?)?.toInt() ?? 0;
+            final prevIssued = (data['lastIssuedNumber'] as num?)?.toInt() ?? 0;
             final prevWaiting = (data['waitingCount'] as num?)?.toInt() ?? 0;
             nowServing = (data['nowServingNumber'] as num?)?.toInt() ?? 0;
             avgMinutes = (data['avgServiceMinutes'] as num?)?.toInt() ?? 5;
@@ -191,8 +190,9 @@ class QueueRepository {
               ? 'EMERGENCY-E$newIssued'
               : '$resolvedPrefix-$newIssued';
           final peopleAhead = (newIssued - nowServing - 1).clamp(0, 100000);
-          final estimatedWait =
-              isEmergency ? avgMinutes : (peopleAhead + 1) * avgMinutes;
+          final estimatedWait = isEmergency
+              ? avgMinutes
+              : (peopleAhead + 1) * avgMinutes;
 
           final token = QueueTokenModel(
             tokenId: tokenRef.id,
@@ -207,10 +207,9 @@ class QueueRepository {
             status: 'waiting',
             estimatedWaitMinutes: estimatedWait,
             isEmergency: isEmergency,
-            patientName:
-                (patientName != null && patientName.trim().isNotEmpty)
-                    ? patientName.trim()
-                    : _authService.currentUserDisplayName,
+            patientName: (patientName != null && patientName.trim().isNotEmpty)
+                ? patientName.trim()
+                : _authService.currentUserDisplayName,
             createdAt: DateTime.now(),
           );
 
@@ -250,11 +249,9 @@ class QueueRepository {
   Stream<QueueDocumentModel?> watchQueue(String placeId) {
     if (!_isReady) return Stream.value(null);
     final safePlaceId = docIdFor(placeId);
-    return _firestore
-        .collection('queues')
-        .doc(safePlaceId)
-        .snapshots()
-        .map((doc) {
+    return _firestore.collection('queues').doc(safePlaceId).snapshots().map((
+      doc,
+    ) {
       if (!doc.exists || doc.data() == null) return null;
       return QueueDocumentModel.fromFirestore(doc.data()!, doc.id);
     });
@@ -267,9 +264,11 @@ class QueueRepository {
         .collection('queues')
         .limit(limit)
         .snapshots()
-        .map((snap) => snap.docs
-            .map((d) => QueueDocumentModel.fromFirestore(d.data(), d.id))
-            .toList());
+        .map(
+          (snap) => snap.docs
+              .map((d) => QueueDocumentModel.fromFirestore(d.data(), d.id))
+              .toList(),
+        );
   }
 
   /// Watches the signed-in user's tokens from Firestore.
@@ -282,12 +281,12 @@ class QueueRepository {
         .where('userId', isEqualTo: uid)
         .snapshots()
         .map((snap) {
-      final list = snap.docs
-          .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id))
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
+          final list = snap.docs
+              .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id))
+              .toList();
+          list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return list;
+        });
   }
 
   Future<void> cancelToken(String tokenId, {String? reason}) async {
@@ -388,12 +387,12 @@ class QueueRepository {
         .where('placeId', isEqualTo: safePlaceId)
         .snapshots()
         .map((snap) {
-      final list = snap.docs
-          .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id))
-          .toList();
-      list.sort((a, b) => a.positionNumber.compareTo(b.positionNumber));
-      return list;
-    });
+          final list = snap.docs
+              .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id))
+              .toList();
+          list.sort((a, b) => a.positionNumber.compareTo(b.positionNumber));
+          return list;
+        });
   }
 
   /// Advances the queue by marking the next waiting token as `serving` and
@@ -406,16 +405,17 @@ class QueueRepository {
         .collection('tokens')
         .where('placeId', isEqualTo: safePlaceId)
         .get();
-    final candidates = waitingSnap.docs
-        .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id))
-        .where((t) => t.status == 'waiting')
-        .toList()
-      ..sort((a, b) {
-        if (a.isEmergency != b.isEmergency) {
-          return a.isEmergency ? -1 : 1;
-        }
-        return a.positionNumber.compareTo(b.positionNumber);
-      });
+    final candidates =
+        waitingSnap.docs
+            .map((d) => QueueTokenModel.fromFirestore(d.data(), d.id))
+            .where((t) => t.status == 'waiting')
+            .toList()
+          ..sort((a, b) {
+            if (a.isEmergency != b.isEmergency) {
+              return a.isEmergency ? -1 : 1;
+            }
+            return a.positionNumber.compareTo(b.positionNumber);
+          });
 
     if (candidates.isEmpty) return null;
     final nextCandidate = candidates.first;
@@ -442,11 +442,9 @@ class QueueRepository {
             );
           }
           final qData = queueSnap.data()!;
-          final prevServing =
-              (qData['nowServingNumber'] as num?)?.toInt() ?? 0;
+          final prevServing = (qData['nowServingNumber'] as num?)?.toInt() ?? 0;
           final tokenPos = (tData['positionNumber'] as num?)?.toInt() ?? 0;
-          final nextServing =
-              tokenPos > prevServing ? tokenPos : prevServing;
+          final nextServing = tokenPos > prevServing ? tokenPos : prevServing;
 
           transaction.update(tokenRef, {
             'status': 'serving',
@@ -458,10 +456,10 @@ class QueueRepository {
             'updatedAt': FieldValue.serverTimestamp(),
           });
 
-          promoted = QueueTokenModel.fromFirestore(
-            {...tData, 'status': 'serving'},
-            tokenSnap.id,
-          );
+          promoted = QueueTokenModel.fromFirestore({
+            ...tData,
+            'status': 'serving',
+          }, tokenSnap.id);
         } catch (e) {
           innerError = e;
           rethrow;
@@ -498,8 +496,9 @@ class QueueRepository {
 
           final tokenUserId = (tData['userId'] as String?) ?? '';
           final lockRef = queueRef.collection('active_users').doc(tokenUserId);
-          final lockSnap =
-              tokenUserId.isNotEmpty ? await transaction.get(lockRef) : null;
+          final lockSnap = tokenUserId.isNotEmpty
+              ? await transaction.get(lockRef)
+              : null;
 
           transaction.update(tokenRef, {
             'status': 'completed',
@@ -513,8 +512,7 @@ class QueueRepository {
                 (qData['nowServingNumber'] as num?)?.toInt() ?? 0;
             final prevWaiting = (qData['waitingCount'] as num?)?.toInt() ?? 0;
             final tokenPos = (tData['positionNumber'] as num?)?.toInt() ?? 0;
-            final nextServing =
-                tokenPos > prevServing ? tokenPos : prevServing;
+            final nextServing = tokenPos > prevServing ? tokenPos : prevServing;
             final nextWaiting = isTokenActive(currentStatus)
                 ? decrementedWaitingCount(prevWaiting)
                 : prevWaiting;
@@ -554,7 +552,9 @@ class QueueRepository {
       throw BookingException('Unsupported staff status: $newStatus');
     }
     if (reason.trim().isEmpty) {
-      throw const BookingException('Please provide a reason before proceeding.');
+      throw const BookingException(
+        'Please provide a reason before proceeding.',
+      );
     }
     final staffUid = await _requireStaff();
     final safePlaceId = docIdFor(placeId);
@@ -574,8 +574,9 @@ class QueueRepository {
           final currentStatus = (tData['status'] as String?) ?? 'waiting';
           final tokenUserId = (tData['userId'] as String?) ?? '';
           final lockRef = queueRef.collection('active_users').doc(tokenUserId);
-          final lockSnap =
-              tokenUserId.isNotEmpty ? await transaction.get(lockRef) : null;
+          final lockSnap = tokenUserId.isNotEmpty
+              ? await transaction.get(lockRef)
+              : null;
 
           transaction.update(tokenRef, {
             'status': newStatus,
@@ -592,8 +593,8 @@ class QueueRepository {
             final tokenPos = (tData['positionNumber'] as num?)?.toInt() ?? 0;
             final nextServing =
                 (currentStatus == 'serving' && tokenPos > prevServing)
-                    ? tokenPos
-                    : prevServing;
+                ? tokenPos
+                : prevServing;
             final nextWaiting = isTokenActive(currentStatus)
                 ? decrementedWaitingCount(prevWaiting)
                 : prevWaiting;
@@ -638,7 +639,12 @@ class QueueRepository {
       updates['queueStatus'] = queueStatus;
     }
     if (kitchenStatus != null) {
-      if (!const {'idle', 'preparing', 'ready', 'served'}.contains(kitchenStatus)) {
+      if (!const {
+        'idle',
+        'preparing',
+        'ready',
+        'served',
+      }.contains(kitchenStatus)) {
         throw BookingException('Invalid kitchen status: $kitchenStatus');
       }
       updates['kitchenStatus'] = kitchenStatus;
@@ -654,7 +660,12 @@ class QueueRepository {
     String kitchenStatus,
   ) async {
     final staffUid = await _requireStaff();
-    if (!const {'queued', 'preparing', 'ready', 'served'}.contains(kitchenStatus)) {
+    if (!const {
+      'queued',
+      'preparing',
+      'ready',
+      'served',
+    }.contains(kitchenStatus)) {
       throw BookingException('Invalid kitchen progression: $kitchenStatus');
     }
     await _firestore.collection('tokens').doc(tokenId).update({
@@ -664,10 +675,14 @@ class QueueRepository {
     });
   }
 
+  static bool _sampleQueuesSeeded = false;
+
   /// Seeds sample queue documents only if missing so newly viewed venues have live state.
   Future<void> seedSampleQueuesIfNeeded() async {
+    if (_sampleQueuesSeeded) return;
     if (!_isReady) return;
     if (_authService.currentUserId == null) return;
+    _sampleQueuesSeeded = true;
 
     const samples = [
       {

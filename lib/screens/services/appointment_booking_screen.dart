@@ -22,7 +22,8 @@ class AppointmentBookingScreen extends StatefulWidget {
   });
 
   @override
-  State<AppointmentBookingScreen> createState() => _AppointmentBookingScreenState();
+  State<AppointmentBookingScreen> createState() =>
+      _AppointmentBookingScreenState();
 }
 
 class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
@@ -58,8 +59,14 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
   }
 
   final List<String> _timeSlots = [
-    '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM',
-    '02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM'
+    '09:00 AM',
+    '10:00 AM',
+    '11:00 AM',
+    '12:00 PM',
+    '02:00 PM',
+    '03:00 PM',
+    '04:00 PM',
+    '05:00 PM',
   ];
 
   List<String> _availableSlotsForDate(DateTime date) {
@@ -73,16 +80,23 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
 
     final cutoff = now.add(const Duration(minutes: 30));
     return _timeSlots.where((slot) {
-      final m = RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)$', caseSensitive: false)
-          .firstMatch(slot);
+      final m = RegExp(
+        r'^(\d{1,2}):(\d{2})\s*(AM|PM)$',
+        caseSensitive: false,
+      ).firstMatch(slot);
       if (m == null) return true;
       var hour = int.parse(m.group(1)!);
       final min = int.parse(m.group(2)!);
       final isPm = m.group(3)!.toUpperCase() == 'PM';
       if (isPm && hour != 12) hour += 12;
       if (!isPm && hour == 12) hour = 0;
-      return DateTime(date.year, date.month, date.day, hour, min)
-          .isAfter(cutoff);
+      return DateTime(
+        date.year,
+        date.month,
+        date.day,
+        hour,
+        min,
+      ).isAfter(cutoff);
     }).toList();
   }
 
@@ -116,12 +130,16 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => QueueConfirmationScreen(appointment: appointment)),
+        MaterialPageRoute(
+          builder: (_) => QueueConfirmationScreen(appointment: appointment),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isBooking = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Booking failed: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Booking failed: $e')));
     }
   }
 
@@ -130,7 +148,14 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
     final dateSection = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Appointment Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: context.colors.textPrimary)),
+        Text(
+          'Appointment Date',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 18,
+            color: context.colors.textPrimary,
+          ),
+        ),
         const SizedBox(height: 12),
         MouseRegion(
           cursor: SystemMouseCursors.click,
@@ -146,16 +171,30 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.calendar_today_outlined, color: context.colors.primary, size: 20),
+                  Icon(
+                    Icons.calendar_today_outlined,
+                    color: context.colors.primary,
+                    size: 20,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       DateFormat('EEE, MMM d, yyyy').format(_selectedDate),
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: context.colors.textPrimary),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: context.colors.textPrimary,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  Text('Change', style: TextStyle(color: context.colors.primary, fontWeight: FontWeight.w600)),
+                  Text(
+                    'Change',
+                    style: TextStyle(
+                      color: context.colors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -168,7 +207,14 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
     final timeSection = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Appointment Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: context.colors.textPrimary)),
+        Text(
+          'Appointment Time',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 18,
+            color: context.colors.textPrimary,
+          ),
+        ),
         const SizedBox(height: 12),
         if (availableSlots.isEmpty)
           Text(
@@ -188,7 +234,9 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                   if (selected) setState(() => _selectedTime = time);
                 },
                 selectedColor: context.colors.primary,
-                labelStyle: TextStyle(color: isSelected ? Colors.white : context.colors.textPrimary),
+                labelStyle: TextStyle(
+                  color: isSelected ? Colors.white : context.colors.textPrimary,
+                ),
               );
             }).toList(),
           ),
@@ -218,17 +266,25 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                     decoration: BoxDecoration(
                       color: context.colors.cardBackground,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: context.colors.primary.withValues(alpha: 0.15)),
+                      border: Border.all(
+                        color: context.colors.primary.withValues(alpha: 0.15),
+                      ),
                     ),
                     child: Row(
                       children: [
                         Icon(
-                          widget.place.category.toLowerCase().contains('govt') ||
-                                  widget.place.category.toLowerCase().contains('government')
+                          widget.place.category.toLowerCase().contains(
+                                    'govt',
+                                  ) ||
+                                  widget.place.category.toLowerCase().contains(
+                                    'government',
+                                  )
                               ? FontAwesomeIcons.landmark
-                              : widget.place.category.toLowerCase().contains('bus')
-                                  ? FontAwesomeIcons.bus
-                                  : FontAwesomeIcons.hospital,
+                              : widget.place.category.toLowerCase().contains(
+                                  'bus',
+                                )
+                              ? FontAwesomeIcons.bus
+                              : FontAwesomeIcons.hospital,
                           color: context.colors.primary,
                           size: 30,
                         ),
@@ -237,9 +293,23 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(widget.place.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.colors.textPrimary)),
+                              Text(
+                                widget.place.name,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  color: context.colors.textPrimary,
+                                ),
+                              ),
                               const SizedBox(height: 4),
-                              Text(widget.place.address, style: TextStyle(color: context.colors.textSecondary, fontSize: 12), maxLines: 2),
+                              Text(
+                                widget.place.address,
+                                style: TextStyle(
+                                  color: context.colors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                                maxLines: 2,
+                              ),
                               if (widget.serviceType != null) ...[
                                 const SizedBox(height: 4),
                                 Text(
@@ -253,7 +323,7 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                               ],
                             ],
                           ),
-                        )
+                        ),
                       ],
                     ),
                   ),
@@ -266,7 +336,9 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                       decoration: BoxDecoration(
                         color: context.colors.cardBackground,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Theme.of(context).dividerColor),
+                        border: Border.all(
+                          color: Theme.of(context).dividerColor,
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,7 +371,14 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                   const SizedBox(height: 32),
 
                   // Form Fields
-                  Text('Patient Details', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: context.colors.textPrimary)),
+                  Text(
+                    'Patient Details',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                      color: context.colors.textPrimary,
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   TextFormField(
                     textInputAction: TextInputAction.next,
@@ -307,9 +386,12 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                     decoration: InputDecoration(
                       labelText: 'Full Name',
                       prefixIcon: const Icon(Icons.person_outline),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
-                    validator: (val) => val == null || val.isEmpty ? 'Required' : null,
+                    validator: (val) =>
+                        val == null || val.isEmpty ? 'Required' : null,
                     onSaved: (val) => _patientName = val!,
                   ),
                   const SizedBox(height: 16),
@@ -322,10 +404,13 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                     decoration: InputDecoration(
                       labelText: 'Phone Number',
                       prefixIcon: const Icon(Icons.phone_outlined),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     keyboardType: TextInputType.phone,
-                    validator: (val) => val == null || val.isEmpty ? 'Required' : null,
+                    validator: (val) =>
+                        val == null || val.isEmpty ? 'Required' : null,
                     onSaved: (val) => _phone = val!,
                   ),
                   const SizedBox(height: 32),
@@ -354,13 +439,22 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                       onPressed: _isBooking ? null : _handleBooking,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: context.colors.primary,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
                       child: _isBooking
                           ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text('Confirm Booking', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                          : const Text(
+                              'Confirm Booking',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                     ),
-                  )
+                  ),
                 ],
               ),
             ),

@@ -1,6 +1,6 @@
 /// Represents a single autocomplete suggestion from /api/search.
 class SearchResultModel {
-  final String type;     // "hospital" or "temple"
+  final String type; // "hospital" or "temple"
   final int id;
   final String name;
   final String subtitle; // address or location

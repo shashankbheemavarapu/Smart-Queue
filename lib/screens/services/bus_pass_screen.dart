@@ -20,11 +20,7 @@ class BusPassScreen extends StatefulWidget {
   final OsmPlacesService? placesService;
   final AuthService? authService;
 
-  const BusPassScreen({
-    super.key,
-    this.placesService,
-    this.authService,
-  });
+  const BusPassScreen({super.key, this.placesService, this.authService});
 
   @override
   State<BusPassScreen> createState() => _BusPassScreenState();
@@ -150,9 +146,7 @@ class _BusPassScreenState extends State<BusPassScreen> {
             .get();
         if (!mounted) return;
         setState(() {
-          _reminders = snap.docs
-              .map((d) => {'id': d.id, ...d.data()})
-              .toList();
+          _reminders = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
           _loadingReminders = false;
         });
         return;
@@ -163,9 +157,9 @@ class _BusPassScreenState extends State<BusPassScreen> {
     final raw = prefs.getString(_localRemindersPrefsSlot);
     final decoded = raw != null && raw.isNotEmpty
         ? (json.decode(raw) as List<dynamic>)
-            .whereType<Map>()
-            .map((m) => Map<String, dynamic>.from(m))
-            .toList()
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList()
         : <Map<String, dynamic>>[];
     if (!mounted) return;
     setState(() {
@@ -196,10 +190,7 @@ class _BusPassScreenState extends State<BusPassScreen> {
           .doc(uid)
           .collection('bus_pass_reminders')
           .doc(id)
-          .set({
-        ...entry,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+          .set({...entry, 'updatedAt': FieldValue.serverTimestamp()});
     } else {
       final prefs = await SharedPreferences.getInstance();
       final next = [..._reminders, entry];
@@ -479,14 +470,14 @@ class _BusPassScreenState extends State<BusPassScreen> {
                         ),
                         const SizedBox(height: 8),
                         ...steps.asMap().entries.map(
-                              (e) => Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 3),
-                                child: Text(
-                                  '${e.key + 1}. ${e.value}',
-                                  style: TextStyle(color: colors.textSecondary),
-                                ),
-                              ),
+                          (e) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Text(
+                              '${e.key + 1}. ${e.value}',
+                              style: TextStyle(color: colors.textSecondary),
                             ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -531,9 +522,8 @@ class _BusPassScreenState extends State<BusPassScreen> {
                   )
                 else
                   ..._reminders.map((rem) {
-                    final exp = DateTime.tryParse(
-                          rem['expiryIso']?.toString() ?? '',
-                        ) ??
+                    final exp =
+                        DateTime.tryParse(rem['expiryIso']?.toString() ?? '') ??
                         DateTime.now();
                     final daysLeft = exp.difference(DateTime.now()).inDays;
                     final urgent = daysLeft <= 7;
@@ -545,10 +535,9 @@ class _BusPassScreenState extends State<BusPassScreen> {
                       ),
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: (urgent
-                                  ? colors.error
-                                  : colors.success)
-                              .withValues(alpha: 0.14),
+                          backgroundColor:
+                              (urgent ? colors.error : colors.success)
+                                  .withValues(alpha: 0.14),
                           child: FaIcon(
                             FontAwesomeIcons.bus,
                             size: 16,
@@ -677,7 +666,8 @@ class _BusPassScreenState extends State<BusPassScreen> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) => PlaceDetailsScreen(place: depot),
+                                builder: (_) =>
+                                    PlaceDetailsScreen(place: depot),
                               ),
                             );
                           },

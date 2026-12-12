@@ -1,7 +1,9 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/responsive/breakpoints.dart';
 import '../../core/responsive/responsive_layout.dart';
@@ -23,14 +25,22 @@ class TempleDetailsScreen extends StatefulWidget {
   State<TempleDetailsScreen> createState() => _TempleDetailsScreenState();
 }
 
-class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerProviderStateMixin {
+class _TempleDetailsScreenState extends State<TempleDetailsScreen>
+    with TickerProviderStateMixin {
   bool _isBookmarked = false;
   bool _isBooking = false;
   int _selectedDateIndex = 1; // Tue
   int _selectedTimeIndex = 2; // 11:00 AM
 
   late List<DateTime> _dates;
-  final List<String> _timeSlots = ['6:00 AM', '9:30 AM', '11:00 AM', '2:00 PM', '4:30 PM', '6:30 PM'];
+  final List<String> _timeSlots = [
+    '6:00 AM',
+    '9:30 AM',
+    '11:00 AM',
+    '2:00 PM',
+    '4:30 PM',
+    '6:30 PM',
+  ];
 
   final QueueRepository _queueRepo = QueueRepository();
 
@@ -44,26 +54,47 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
   }
 
   NearbyPlace get _asNearbyPlace => NearbyPlace(
-        placeId: widget.temple.id,
-        name: widget.temple.name,
-        address: widget.temple.location,
-        latitude: 0,
-        longitude: 0,
-        rating: widget.temple.rating,
-        userRatingsTotal: 0,
-        openNow: true,
-        category: 'Temple',
-        imageUrl: widget.temple.imageUrl,
-        avgWaitMinutes: 15,
+    placeId: widget.temple.id,
+    name: widget.temple.name,
+    address: widget.temple.location,
+    latitude: widget.temple.latitude ?? 0,
+    longitude: widget.temple.longitude ?? 0,
+    rating: widget.temple.rating,
+    userRatingsTotal: 0,
+    openNow: widget.temple.status != 'CLOSED',
+    category: 'Temple',
+    imageUrl: widget.temple.imageUrl.isEmpty ? null : widget.temple.imageUrl,
+    avgWaitMinutes: 0,
+    phoneNumber: widget.temple.phoneNumber,
+    website: widget.temple.website,
+    openingHours: widget.temple.openingHoursRaw,
+    hasVerifiedHours: widget.temple.hasVerifiedHours,
+    hasVerifiedRating: widget.temple.hasVerifiedRating,
+    description: widget.temple.description,
+    facilities: widget.temple.facilities,
+    distanceInKm: widget.temple.distanceKm ?? 0.0,
+  );
+
+  Future<void> _openDirections() async {
+    final lat = widget.temple.latitude;
+    final lon = widget.temple.longitude;
+    final Uri uri;
+    if (lat != null && lon != null && (lat != 0 || lon != 0)) {
+      uri = Uri.parse('https://www.openstreetmap.org/directions?to=$lat,$lon');
+    } else {
+      uri = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('${widget.temple.name} ${widget.temple.location}')}',
       );
+    }
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
 
   Future<void> _loadBookmarkState() async {
     if (Firebase.apps.isEmpty) return;
     try {
       final saved = await ApiService.getSavedServices();
       if (!mounted) return;
-      final isSaved =
-          saved.any((item) => item['placeId'] == widget.temple.id);
+      final isSaved = saved.any((item) => item['placeId'] == widget.temple.id);
       setState(() => _isBookmarked = isSaved);
     } catch (_) {}
   }
@@ -77,7 +108,9 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            nextVal ? 'Temple saved to favourites.' : 'Removed from favourites.',
+            nextVal
+                ? 'Temple saved to favourites.'
+                : 'Removed from favourites.',
           ),
         ),
       );
@@ -114,7 +147,8 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
     if (_isBooking) return;
     setState(() => _isBooking = true);
     try {
-      final parsedAmount = double.tryParse(
+      final parsedAmount =
+          double.tryParse(
             widget.temple.specialEntryPrice.replaceAll(RegExp(r'[^0-9.]'), ''),
           ) ??
           0.0;
@@ -219,9 +253,13 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                             ),
                           ),
                           const SizedBox(height: 24),
-                          _buildDarshanPanel(),
+                          _buildVenueDetailsAndMap(),
                           const SizedBox(height: 24),
-                          _buildCrowdForecast(),
+                          _buildDarshanPanel(),
+                          if (widget.temple.isReferenceSchedule) ...[
+                            const SizedBox(height: 24),
+                            _buildCrowdForecast(),
+                          ],
                           const SizedBox(height: 24),
                           _buildTimings(),
                           const SizedBox(height: 24),
@@ -271,7 +309,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                       color: Colors.white,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.arrow_back, color: Color(0xFF0F172A), size: 20),
+                    child: const Icon(
+                      Icons.arrow_back,
+                      color: Color(0xFF0F172A),
+                      size: 20,
+                    ),
                   ),
                 ),
                 actions: [
@@ -286,8 +328,12 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                       child: Padding(
                         padding: const EdgeInsets.all(8.0),
                         child: Icon(
-                          _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
-                          color: _isBookmarked ? const Color(0xFFEA580C) : const Color(0xFF0F172A),
+                          _isBookmarked
+                              ? Icons.bookmark
+                              : Icons.bookmark_border,
+                          color: _isBookmarked
+                              ? const Color(0xFFEA580C)
+                              : const Color(0xFF0F172A),
                           size: 20,
                         ),
                       ),
@@ -306,12 +352,16 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Today's Darshan panel
-                      _buildDarshanPanel(),
+                      _buildVenueDetailsAndMap(),
                       const SizedBox(height: 24),
 
-                      // Crowd Forecast Analytics
-                      _buildCrowdForecast(),
+                      // Today's Darshan panel
+                      _buildDarshanPanel(),
+                      if (widget.temple.isReferenceSchedule) ...[
+                        const SizedBox(height: 24),
+                        // Crowd Forecast Analytics
+                        _buildCrowdForecast(),
+                      ],
                       const SizedBox(height: 24),
 
                       // Timings Section
@@ -324,7 +374,9 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
 
                       // Facilities Section
                       _buildFacilities(),
-                      const SizedBox(height: 100), // padding for sticky bottom bar
+                      const SizedBox(
+                        height: 100,
+                      ), // padding for sticky bottom bar
                     ],
                   ),
                 ),
@@ -363,7 +415,8 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                   ),
                 ),
               )
-            : Image.asset(
+            : widget.temple.imageUrl.isNotEmpty
+            ? Image.asset(
                 widget.temple.imageUrl,
                 fit: BoxFit.cover,
                 errorBuilder: (context, error, stackTrace) => Container(
@@ -374,6 +427,22 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                       size: 56,
                       color: context.colors.textSecondary,
                     ),
+                  ),
+                ),
+              )
+            : Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFFEA580C), Color(0xFF9A3412)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: const Center(
+                  child: Icon(
+                    Icons.temple_hindu_rounded,
+                    size: 64,
+                    color: Colors.white54,
                   ),
                 ),
               ),
@@ -402,7 +471,10 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                 runSpacing: 6,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: statusColor,
                       borderRadius: BorderRadius.circular(12),
@@ -410,14 +482,18 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                     child: Text(
                       widget.temple.status,
                       style: GoogleFonts.poppins(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold),
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white24,
                       borderRadius: BorderRadius.circular(12),
@@ -425,14 +501,23 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.circle, color: Color(0xFF22C55E), size: 8),
+                        const Icon(
+                          Icons.circle,
+                          color: Color(0xFF22C55E),
+                          size: 8,
+                        ),
                         const SizedBox(width: 4),
                         Text(
-                          'Wait: ${widget.temple.waitTime}',
+                          widget.temple.isReferenceSchedule
+                              ? 'Wait: ${widget.temple.waitTime}'
+                              : (widget.temple.distanceKm != null
+                                    ? '${widget.temple.distanceKm!.toStringAsFixed(1)} km away'
+                                    : 'OpenStreetMap Venue'),
                           style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold),
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ],
                     ),
@@ -451,14 +536,21 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Icon(Icons.location_on, color: Colors.white70, size: 14),
+                  const Icon(
+                    Icons.location_on,
+                    color: Colors.white70,
+                    size: 14,
+                  ),
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
                       widget.temple.location,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.poppins(color: Colors.white70, fontSize: 12),
+                      style: GoogleFonts.poppins(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                 ],
@@ -477,7 +569,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         color: context.colors.cardBackground,
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 16, offset: const Offset(0, 8)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
         ],
         border: Border.all(color: Theme.of(context).dividerColor),
       ),
@@ -487,17 +583,28 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         children: [
           Row(
             children: [
-              const Icon(Icons.star_outline, color: Color(0xFFEA580C), size: 20),
+              const Icon(
+                Icons.star_outline,
+                color: Color(0xFFEA580C),
+                size: 20,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Today\'s Darshan',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: context.colors.textPrimary,
+                  ),
                 ),
               ),
               if (widget.temple.isReferenceSchedule)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
@@ -556,13 +663,230 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
               );
             },
           ),
-          _darshanRow('Free Darshan', widget.temple.freeDarshanWait, 'Free Entry', const Color(0xFF22C55E)),
+          if (widget.temple.isReferenceSchedule) ...[
+            _darshanRow(
+              'Free Darshan',
+              widget.temple.freeDarshanWait,
+              'Free Entry',
+              const Color(0xFF22C55E),
+            ),
+            const Divider(height: 24),
+            _darshanRow(
+              'Special Entry',
+              widget.temple.specialEntryWait,
+              widget.temple.specialEntryPrice,
+              const Color(0xFFF59E0B),
+            ),
+            const Divider(height: 24),
+            _darshanRow(
+              'VIP Darshan',
+              widget.temple.vipDarshanWait,
+              widget.temple.vipDarshanPrice,
+              const Color(0xFF2563EB),
+            ),
+            const Divider(height: 24),
+            _darshanRow(
+              'Seva Booking',
+              'Open',
+              widget.temple.sevaAvailable ? 'Available' : 'Fully Booked',
+              const Color(0xFF7C3AED),
+            ),
+          ] else ...[
+            Text(
+              'Official tier pricing & slot quotas are not published via OpenStreetMap. Live SmartQueue status above tracks bookings created in this app.',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: context.colors.textSecondary,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVenueDetailsAndMap() {
+    final lat = widget.temple.latitude;
+    final lon = widget.temple.longitude;
+    final hasCoords = lat != null && lon != null && (lat != 0 || lon != 0);
+    final distKm = widget.temple.distanceKm;
+    final phone = widget.temple.phoneNumber;
+    final website = widget.temple.website;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.colors.cardBackground,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
+        ],
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.place_outlined,
+                color: Color(0xFFEA580C),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Location & Verified Contact',
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: context.colors.textPrimary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: widget.temple.isReferenceSchedule
+                      ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
+                      : const Color(0xFF2563EB).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  widget.temple.isReferenceSchedule ? 'Sample' : 'OSM Verified',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: widget.temple.isReferenceSchedule
+                        ? const Color(0xFFB45309)
+                        : const Color(0xFF2563EB),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            widget.temple.location,
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              color: context.colors.textSecondary,
+              height: 1.4,
+            ),
+          ),
+          if (distKm != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Distance: ${distKm.toStringAsFixed(1)} km from your location',
+              style: GoogleFonts.poppins(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFFEA580C),
+              ),
+            ),
+          ],
+          if (hasCoords) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: SizedBox(
+                height: 170,
+                child: FlutterMap(
+                  options: MapOptions(
+                    initialCenter: LatLng(lat, lon),
+                    initialZoom: 15,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.none,
+                    ),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.smartqueue.app',
+                      maxZoom: 19,
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: LatLng(lat, lon),
+                          width: 40,
+                          height: 40,
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFEA580C),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.temple_hindu,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _openDirections,
+            icon: const Icon(Icons.directions, size: 18),
+            label: const Text('Navigate with Maps'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFFEA580C),
+              side: const BorderSide(color: Color(0xFFEA580C)),
+            ),
+          ),
           const Divider(height: 24),
-          _darshanRow('Special Entry', widget.temple.specialEntryWait, widget.temple.specialEntryPrice, const Color(0xFFF59E0B)),
-          const Divider(height: 24),
-          _darshanRow('VIP Darshan', widget.temple.vipDarshanWait, widget.temple.vipDarshanPrice, const Color(0xFF2563EB)),
-          const Divider(height: 24),
-          _darshanRow('Seva Booking', 'Open', widget.temple.sevaAvailable ? 'Available' : 'Fully Booked', const Color(0xFF7C3AED)),
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.phone_outlined, size: 18),
+            title: Text(
+              phone ?? 'Contact phone: Not available',
+              style: GoogleFonts.poppins(fontSize: 12.5),
+            ),
+            onTap: phone == null
+                ? null
+                : () => launchUrl(Uri.parse('tel:$phone')),
+          ),
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.language_outlined, size: 18),
+            title: Text(
+              website ?? 'Website: Not available',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(fontSize: 12.5),
+            ),
+            onTap: website == null
+                ? null
+                : () => launchUrl(
+                    Uri.parse(website),
+                    mode: LaunchMode.externalApplication,
+                  ),
+          ),
+          if (widget.temple.description != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.temple.description!,
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: context.colors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -576,9 +900,22 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(name, style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600, color: context.colors.textPrimary)),
+              Text(
+                name,
+                style: GoogleFonts.poppins(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: context.colors.textPrimary,
+                ),
+              ),
               const SizedBox(height: 2),
-              Text(price, style: GoogleFonts.poppins(fontSize: 11, color: context.colors.textSecondary)),
+              Text(
+                price,
+                style: GoogleFonts.poppins(
+                  fontSize: 11,
+                  color: context.colors.textSecondary,
+                ),
+              ),
             ],
           ),
         ),
@@ -591,7 +928,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
           ),
           child: Text(
             time,
-            style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.bold, color: color),
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
           ),
         ),
       ],
@@ -605,7 +946,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         color: context.colors.cardBackground,
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 16, offset: const Offset(0, 8)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
         ],
         border: Border.all(color: Theme.of(context).dividerColor),
       ),
@@ -620,7 +965,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
               Expanded(
                 child: Text(
                   'Crowd Forecast',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: context.colors.textPrimary,
+                  ),
                 ),
               ),
             ],
@@ -653,10 +1002,23 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
-              child: Text(label, style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: context.colors.textPrimary)),
+              child: Text(
+                label,
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: context.colors.textPrimary,
+                ),
+              ),
             ),
             const SizedBox(width: 8),
-            Text('${(value * 100).toInt()}% crowd', style: GoogleFonts.poppins(fontSize: 12, color: context.colors.textSecondary)),
+            Text(
+              '${(value * 100).toInt()}% crowd',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: context.colors.textSecondary,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -680,7 +1042,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         color: context.colors.cardBackground,
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 16, offset: const Offset(0, 8)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
         ],
         border: Border.all(color: Theme.of(context).dividerColor),
       ),
@@ -690,27 +1056,43 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         children: [
           Row(
             children: [
-              const Icon(Icons.access_time_filled, color: Color(0xFFEA580C), size: 20),
+              const Icon(
+                Icons.access_time_filled,
+                color: Color(0xFFEA580C),
+                size: 20,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Temple Timings',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: context.colors.textPrimary,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 18),
-          Wrap(
-            spacing: 16,
-            runSpacing: 12,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              _timingCol('🌅 Opening', widget.temple.openingTime),
-              _timingCol('✨ Suprabhatham', widget.temple.suprabhathamTime),
-              _timingCol('🌙 Closing', widget.temple.closingTime),
-            ],
-          ),
+          if (widget.temple.isReferenceSchedule)
+            Wrap(
+              spacing: 16,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                _timingCol('🌅 Opening', widget.temple.openingTime),
+                _timingCol('✨ Suprabhatham', widget.temple.suprabhathamTime),
+                _timingCol('🌙 Closing', widget.temple.closingTime),
+              ],
+            )
+          else
+            _timingCol(
+              widget.temple.hasVerifiedHours
+                  ? 'Verified Opening Hours (OpenStreetMap)'
+                  : 'Opening Hours',
+              widget.temple.openingHoursRaw ?? 'Not available',
+            ),
         ],
       ),
     );
@@ -720,9 +1102,23 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: GoogleFonts.poppins(fontSize: 11, color: context.colors.textSecondary, fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: GoogleFonts.poppins(
+            fontSize: 11,
+            color: context.colors.textSecondary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         const SizedBox(height: 4),
-        Text(time, style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.bold, color: context.colors.textPrimary)),
+        Text(
+          time,
+          style: GoogleFonts.poppins(
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: context.colors.textPrimary,
+          ),
+        ),
       ],
     );
   }
@@ -734,40 +1130,63 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
       children: [
         Text(
           'Facilities Available',
-          style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
+          style: GoogleFonts.poppins(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+            color: context.colors.textPrimary,
+          ),
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: widget.temple.facilities.map((fac) {
-            IconData icon = Icons.check_circle_outline;
-            if (fac.contains('Parking')) icon = Icons.local_parking;
-            if (fac.contains('Annadanam')) icon = Icons.restaurant;
-            if (fac.contains('Accommodation')) icon = Icons.hotel;
-            if (fac.contains('Bus')) icon = Icons.directions_bus;
-            if (fac.contains('Wheelchair')) icon = Icons.accessible;
-            if (fac.contains('WiFi')) icon = Icons.wifi;
-            if (fac.contains('Water')) icon = Icons.local_drink;
+        if (widget.temple.facilities.isEmpty)
+          Text(
+            'Not available — No facility tags reported on OpenStreetMap.',
+            style: GoogleFonts.poppins(
+              fontSize: 12.5,
+              color: context.colors.textSecondary,
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: widget.temple.facilities.map((fac) {
+              IconData icon = Icons.check_circle_outline;
+              if (fac.contains('Parking')) icon = Icons.local_parking;
+              if (fac.contains('Annadanam')) icon = Icons.restaurant;
+              if (fac.contains('Accommodation')) icon = Icons.hotel;
+              if (fac.contains('Bus')) icon = Icons.directions_bus;
+              if (fac.contains('Wheelchair')) icon = Icons.accessible;
+              if (fac.contains('WiFi')) icon = Icons.wifi;
+              if (fac.contains('Water')) icon = Icons.local_drink;
 
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: context.colors.cardBackground,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Theme.of(context).dividerColor),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, color: const Color(0xFFEA580C), size: 14),
-                  const SizedBox(width: 6),
-                  Text(fac, style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w500, color: context.colors.textSecondary)),
-                ],
-              ),
-            );
-          }).toList(),
-        ),
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: context.colors.cardBackground,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Theme.of(context).dividerColor),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, color: const Color(0xFFEA580C), size: 14),
+                    const SizedBox(width: 6),
+                    Text(
+                      fac,
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: context.colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
       ],
     );
   }
@@ -779,7 +1198,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         color: context.colors.cardBackground,
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 16, offset: const Offset(0, 8)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
         ],
         border: Border.all(color: Theme.of(context).dividerColor),
       ),
@@ -788,8 +1211,14 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Select Date
-          Text('Select Date',
-              style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: context.colors.textSecondary)),
+          Text(
+            'Select Date',
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: context.colors.textSecondary,
+            ),
+          ),
           const SizedBox(height: 10),
           SizedBox(
             height: 82,
@@ -809,23 +1238,39 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                     width: 54,
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     decoration: BoxDecoration(
-                      color: isSelected ? const Color(0xFFEA580C) : Colors.transparent,
+                      color: isSelected
+                          ? const Color(0xFFEA580C)
+                          : Colors.transparent,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: isSelected ? Colors.transparent : Theme.of(context).dividerColor),
+                        color: isSelected
+                            ? Colors.transparent
+                            : Theme.of(context).dividerColor,
+                      ),
                     ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(label,
+                        Text(
+                          label,
                           style: TextStyle(
                             fontSize: 10,
-                            color: isSelected ? Colors.white70 : context.colors.textSecondary)),
+                            color: isSelected
+                                ? Colors.white70
+                                : context.colors.textSecondary,
+                          ),
+                        ),
                         const SizedBox(height: 4),
-                        Text('${d.day}',
+                        Text(
+                          '${d.day}',
                           style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold,
-                            color: isSelected ? Colors.white : context.colors.textPrimary)),
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: isSelected
+                                ? Colors.white
+                                : context.colors.textPrimary,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -836,28 +1281,49 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
           const SizedBox(height: 18),
 
           // Select Time
-          Text('Select Time',
-              style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: context.colors.textSecondary)),
+          Text(
+            'Select Time',
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: context.colors.textSecondary,
+            ),
+          ),
           const SizedBox(height: 10),
           Wrap(
-            spacing: 8, runSpacing: 8,
+            spacing: 8,
+            runSpacing: 8,
             children: List.generate(_timeSlots.length, (i) {
               final isSelected = i == _selectedTimeIndex;
               return GestureDetector(
                 onTap: () => setState(() => _selectedTimeIndex = i),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
-                    color: isSelected ? const Color(0xFFEA580C) : Colors.transparent,
+                    color: isSelected
+                        ? const Color(0xFFEA580C)
+                        : Colors.transparent,
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
-                      color: isSelected ? Colors.transparent : Theme.of(context).dividerColor),
+                      color: isSelected
+                          ? Colors.transparent
+                          : Theme.of(context).dividerColor,
+                    ),
                   ),
-                  child: Text(_timeSlots[i],
+                  child: Text(
+                    _timeSlots[i],
                     style: TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w500,
-                      color: isSelected ? Colors.white : context.colors.textPrimary)),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isSelected
+                          ? Colors.white
+                          : context.colors.textPrimary,
+                    ),
+                  ),
                 ),
               );
             }),
@@ -874,7 +1340,11 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
       decoration: BoxDecoration(
         color: context.colors.cardBackground,
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 16, offset: const Offset(0, -4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
         ],
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -898,9 +1368,17 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFFEA580C),
                   side: const BorderSide(color: Color(0xFFEA580C), width: 1.5),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
                 ),
-                child: Text('View Queue', style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 13)),
+                child: Text(
+                  'View Queue',
+                  style: GoogleFonts.poppins(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
               ),
             ),
           ),
@@ -912,10 +1390,16 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
                     colors: [Color(0xFFF59E0B), Color(0xFFEA580C)],
-                    begin: Alignment.topLeft, end: Alignment.bottomRight),
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
                   borderRadius: BorderRadius.circular(24),
                   boxShadow: [
-                    BoxShadow(color: const Color(0xFFEA580C).withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4)),
+                    BoxShadow(
+                      color: const Color(0xFFEA580C).withOpacity(0.3),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
                   ],
                 ),
                 child: ElevatedButton(
@@ -923,11 +1407,27 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.transparent,
                     shadowColor: Colors.transparent,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
                   ),
                   child: _isBooking
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : Text('Book Darshan', style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white)),
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Text(
+                          'Book Darshan',
+                          style: GoogleFonts.poppins(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: Colors.white,
+                          ),
+                        ),
                 ),
               ),
             ),
@@ -942,7 +1442,7 @@ class _TempleDetailsScreenState extends State<TempleDetailsScreen> with TickerPr
             ),
             child: IconButton(
               icon: Icon(Icons.directions, color: context.colors.textSecondary),
-              onPressed: () => launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('${widget.temple.name} ${widget.temple.location}')}')),
+              onPressed: _openDirections,
             ),
           ),
         ],

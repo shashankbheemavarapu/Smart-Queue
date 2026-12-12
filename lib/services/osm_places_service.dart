@@ -84,14 +84,19 @@ class _CachedPlaces {
 }
 
 class OsmPlacesService {
-  static const Duration _defaultTimeout = Duration(seconds: 12);
-  static const Duration _overpassFailFastTimeout = Duration(seconds: 5);
+  static const Duration _defaultTimeout = Duration(seconds: 16);
+  static const Duration _overpassFailFastTimeout = Duration(seconds: 12);
   static const Duration _searchDebounceDuration = Duration(milliseconds: 450);
   static const Duration _nominatimMinInterval = Duration(milliseconds: 1100);
+  static const Duration _overpassMinInterval = Duration(milliseconds: 1400);
+  static const Duration _transientCooldownDuration = Duration(seconds: 20);
+  static const Duration _forbiddenCooldownDuration = Duration(minutes: 5);
   static const Duration _mirrorCooldownDuration = Duration(minutes: 3);
   static const Duration _positionCacheDuration = Duration(minutes: 2);
   static const Set<int> _retryableStatusCodes = {429, 502, 503, 504};
+  static const Set<int> _forbiddenStatusCodes = {401, 403};
   static const String _persistedNearbyPrefix = 'osm_cached_places_v2_';
+  static final math.Random _jitterRandom = math.Random();
 
   final http.Client? _injectedClient;
   late final http.Client _client;
@@ -110,35 +115,38 @@ class OsmPlacesService {
     Duration? retryDelay,
     bool enablePhotonFallback = true,
     bool enablePersistentCache = true,
-  })  : _injectedClient = httpClient,
-        _client = httpClient ?? http.Client(),
-        _overpassEndpoints = overpassEndpoints ?? ApiConfig.overpassEndpoints,
-        _photonSearchUrl = photonSearchUrl ?? ApiConfig.photonSearchUrl,
-        _timeout = timeout ?? _defaultTimeout,
-        _retryDelay = retryDelay ?? const Duration(milliseconds: 600),
-        _enablePhotonFallback = enablePhotonFallback,
-        _enablePersistentCache = enablePersistentCache;
+  }) : _injectedClient = httpClient,
+       _client = httpClient ?? http.Client(),
+       _overpassEndpoints = overpassEndpoints ?? ApiConfig.overpassEndpoints,
+       _photonSearchUrl = photonSearchUrl ?? ApiConfig.photonSearchUrl,
+       _timeout = timeout ?? _defaultTimeout,
+       _retryDelay = retryDelay ?? const Duration(milliseconds: 600),
+       _enablePhotonFallback = enablePhotonFallback,
+       _enablePersistentCache = enablePersistentCache;
 
   // Chennai fallback when location services/permissions are unavailable.
   static Position defaultFallbackPosition() => Position(
-        latitude: 13.0827,
-        longitude: 80.2707,
-        timestamp: DateTime.now(),
-        accuracy: 10,
-        altitude: 0,
-        heading: 0,
-        speed: 0,
-        speedAccuracy: 0,
-        altitudeAccuracy: 0,
-        headingAccuracy: 0,
-      );
+    latitude: 13.0827,
+    longitude: 80.2707,
+    timestamp: DateTime.now(),
+    accuracy: 10,
+    altitude: 0,
+    heading: 0,
+    speed: 0,
+    speedAccuracy: 0,
+    altitudeAccuracy: 0,
+    headingAccuracy: 0,
+  );
 
   static final Map<String, _CachedPlaces> _nearbyCache = {};
   static final Map<String, _CachedPlaces> _categoryFallbackCache = {};
   static final Map<String, _CachedPlaces> _searchCache = {};
   static final Map<String, DateTime> _mirrorCooldownUntil = {};
+  static final Set<String> _permanentCooldownMirrors = {};
+  static String? _lastHealthyOverpassEndpoint;
   static DateTime? _lastNominatimRequestAt;
   static DateTime? _nominatimCooldownUntil;
+  static final Map<String, DateTime> _lastOverpassRequestByHost = {};
   static Position? _lastResolvedPosition;
   static DateTime? _lastPositionAt;
 
@@ -151,8 +159,11 @@ class OsmPlacesService {
     _categoryFallbackCache.clear();
     _searchCache.clear();
     _mirrorCooldownUntil.clear();
+    _permanentCooldownMirrors.clear();
+    _lastHealthyOverpassEndpoint = null;
     _lastNominatimRequestAt = null;
     _nominatimCooldownUntil = null;
+    _lastOverpassRequestByHost.clear();
     _lastResolvedPosition = null;
     _lastPositionAt = null;
     _inFlightNearby.clear();
@@ -183,19 +194,20 @@ class OsmPlacesService {
   }
 
   static Map<String, String> get _osmHeaders {
-    // Browsers disallow programmatic User-Agent/Referer overrides on CORS fetches.
+    // Browsers disallow programmatic User-Agent overrides on CORS fetches.
     if (kIsWeb) {
       return const {'Accept': 'application/json'};
     }
     return const {
       'Accept': 'application/json',
-      'User-Agent': 'SmartQueue/1.0 (https://smart-queue-64d5f.web.app)',
-      'Referer': 'https://smart-queue-64d5f.web.app',
+      'User-Agent': 'SmartQueue/1.0 (+https://smart-queue-64d5f.web.app)',
     };
   }
 
   /// Resolves cached/last-known device position first (~5ms) before requesting GPS.
-  Future<Position> getCurrentOrFallbackPosition({bool forceRefresh = false}) async {
+  Future<Position> getCurrentOrFallbackPosition({
+    bool forceRefresh = false,
+  }) async {
     final cachedAt = _lastPositionAt;
     if (!forceRefresh &&
         _lastResolvedPosition != null &&
@@ -304,8 +316,8 @@ class OsmPlacesService {
     if (trimmed.isEmpty) return null;
     final catLower = categoryType.toLowerCase();
     final qLower = trimmed.toLowerCase();
-    final searchTerm = categoryType != 'All' &&
-            !qLower.contains(catLower.replaceAll('s', ''))
+    final searchTerm =
+        categoryType != 'All' && !qLower.contains(catLower.replaceAll('s', ''))
         ? '$trimmed $categoryType'
         : trimmed;
     final cacheKey =
@@ -387,6 +399,7 @@ class OsmPlacesService {
       catKey: catKey,
       cacheKey: cacheKey,
       radiusInMeters: radiusInMeters,
+      forceRefresh: forceRefresh,
       cancelToken: cancelToken,
     );
 
@@ -405,10 +418,7 @@ class OsmPlacesService {
     }
   }
 
-  Future<T> _raceWithCancel<T>(
-    Future<T> future,
-    OsmRequestToken? cancelToken,
-  ) {
+  Future<T> _raceWithCancel<T>(Future<T> future, OsmRequestToken? cancelToken) {
     if (cancelToken == null) return future;
     if (cancelToken.isCancelled) {
       return Future<T>.error(const OsmPlacesCancelledException());
@@ -444,6 +454,7 @@ class OsmPlacesService {
     required String catKey,
     required String cacheKey,
     required double radiusInMeters,
+    bool forceRefresh = false,
     OsmRequestToken? cancelToken,
   }) async {
     _checkNotCancelled(cancelToken);
@@ -461,8 +472,11 @@ class OsmPlacesService {
 
     // Stage 1: Overpass mirrors with strict JSON + error body validation.
     try {
-      final decoded =
-          await _fetchOverpassWithFailover(query, cancelToken: cancelToken);
+      final decoded = await _fetchOverpassWithFailover(
+        query,
+        forceRefresh: forceRefresh,
+        cancelToken: cancelToken,
+      );
       final elements = decoded['elements'] as List<dynamic>? ?? const [];
       liveResults = _parseOverpassElements(
         elements: elements,
@@ -499,11 +513,7 @@ class OsmPlacesService {
 
     if (liveResults != null) {
       final now = DateTime.now();
-      final entry = _CachedPlaces(
-        liveResults,
-        now,
-        providerName: providerName,
-      );
+      final entry = _CachedPlaces(liveResults, now, providerName: providerName);
       _nearbyCache[cacheKey] = entry;
       if (liveResults.isNotEmpty) {
         _categoryFallbackCache[catKey] = entry;
@@ -595,35 +605,65 @@ class OsmPlacesService {
 
   Future<Map<String, dynamic>> _fetchOverpassWithFailover(
     String query, {
+    bool forceRefresh = false,
     OsmRequestToken? cancelToken,
   }) async {
     int? lastStatusCode;
     Object? lastError;
 
+    if (forceRefresh) {
+      // Explicit user Retry clears transient cooldowns so healthy mirrors recover immediately.
+      _mirrorCooldownUntil.removeWhere(
+        (ep, _) => !_permanentCooldownMirrors.contains(ep),
+      );
+    }
+
     final now = DateTime.now();
     final activeEndpoints = <String>[];
-    final coolingEndpoints = <String>[];
-    for (final ep in _overpassEndpoints) {
+    final transientCooling = <String>[];
+    final permanentCooling = <String>[];
+
+    final candidateOrder = <String>[
+      if (_lastHealthyOverpassEndpoint != null &&
+          _overpassEndpoints.contains(_lastHealthyOverpassEndpoint))
+        _lastHealthyOverpassEndpoint!,
+      ..._overpassEndpoints,
+    ];
+    final seenCandidates = <String>{};
+    for (final ep in candidateOrder) {
+      if (!seenCandidates.add(ep)) continue;
       final until = _mirrorCooldownUntil[ep];
       if (_retryDelay > Duration.zero && until != null && until.isAfter(now)) {
-        coolingEndpoints.add(ep);
+        if (_permanentCooldownMirrors.contains(ep)) {
+          permanentCooling.add(ep);
+        } else {
+          transientCooling.add(ep);
+        }
       } else {
+        _mirrorCooldownUntil.remove(ep);
+        _permanentCooldownMirrors.remove(ep);
         activeEndpoints.add(ep);
       }
     }
-    if (activeEndpoints.isEmpty &&
-        _enablePhotonFallback &&
-        coolingEndpoints.isNotEmpty) {
-      debugPrint(
-        '[OsmPlacesService] All Overpass mirrors in cooldown; routing directly to Photon.',
-      );
-      throw const OsmPlacesException('Overpass mirrors in cooldown.');
-    }
-    final orderedEndpoints =
-        activeEndpoints.isNotEmpty ? activeEndpoints : coolingEndpoints;
 
-    // Tight fail-fast timeout when Photon fallback is enabled and default timeout used.
-    final mirrorTimeout = (_enablePhotonFallback &&
+    // Never lock out Overpass on transient errors: always try active mirrors
+    // first, then any transiently cooled mirrors sorted by earliest expiry.
+    transientCooling.sort((a, b) {
+      final ua = _mirrorCooldownUntil[a] ?? now;
+      final ub = _mirrorCooldownUntil[b] ?? now;
+      return ua.compareTo(ub);
+    });
+    final orderedEndpoints = <String>[
+      ...activeEndpoints,
+      ...transientCooling,
+      if (activeEndpoints.isEmpty && transientCooling.isEmpty)
+        ...permanentCooling,
+    ];
+
+    // Fail-fast timeout allows healthy Overpass mirrors (typically 2-9s) to succeed
+    // while bounding hung endpoints cleanly.
+    final mirrorTimeout =
+        (_enablePhotonFallback &&
             _timeout == _defaultTimeout &&
             _overpassFailFastTimeout < _timeout)
         ? _overpassFailFastTimeout
@@ -632,23 +672,49 @@ class OsmPlacesService {
     for (final endpoint in orderedEndpoints) {
       _checkNotCancelled(cancelToken);
       final uri = Uri.parse(endpoint).replace(queryParameters: {'data': query});
+      final startedAt = DateTime.now();
 
       for (int attempt = 0; attempt < 2; attempt++) {
         _checkNotCancelled(cancelToken);
+        await _enforceOverpassRateLimit(uri.host, cancelToken);
         try {
-          final response = await _raceWithCancel(
+          http.Response response = await _raceWithCancel(
             _client.get(uri, headers: _osmHeaders).timeout(mirrorTimeout),
             cancelToken,
           );
 
+          // If mirror rejects long GET URL or requires POST, retry once via form-encoded POST.
+          if (response.statusCode == 405 || response.statusCode == 414) {
+            _checkNotCancelled(cancelToken);
+            response = await _raceWithCancel(
+              _client
+                  .post(
+                    Uri.parse(endpoint),
+                    headers: {
+                      ..._osmHeaders,
+                      'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: 'data=${Uri.encodeQueryComponent(query)}',
+                  )
+                  .timeout(mirrorTimeout),
+              cancelToken,
+            );
+          }
+
           if (response.statusCode == 200) {
-            final validated = _validateOverpassJsonBody(endpoint, response.body);
+            final validated = _validateOverpassJsonBody(
+              endpoint,
+              response.body,
+            );
             _mirrorCooldownUntil.remove(endpoint);
-            if (attempt > 0 || endpoint != _overpassEndpoints.first) {
-              debugPrint(
-                '[OsmPlacesService] Overpass succeeded via $endpoint (attempt ${attempt + 1})',
-              );
-            }
+            _permanentCooldownMirrors.remove(endpoint);
+            _lastHealthyOverpassEndpoint = endpoint;
+            final elapsedMs = DateTime.now()
+                .difference(startedAt)
+                .inMilliseconds;
+            debugPrint(
+              '[OsmPlacesService] Overpass succeeded via $endpoint in ${elapsedMs}ms (attempt ${attempt + 1})',
+            );
             return validated;
           }
 
@@ -657,6 +723,15 @@ class OsmPlacesService {
           debugPrint(
             '[OsmPlacesService] Overpass $endpoint failed with HTTP ${response.statusCode} (attempt ${attempt + 1}/2)',
           );
+
+          if (_forbiddenStatusCodes.contains(response.statusCode)) {
+            if (_retryDelay > Duration.zero) {
+              _mirrorCooldownUntil[endpoint] = DateTime.now().add(
+                _forbiddenCooldownDuration,
+              );
+            }
+            break;
+          }
 
           if (_retryableStatusCodes.contains(response.statusCode) &&
               attempt == 0) {
@@ -671,8 +746,11 @@ class OsmPlacesService {
             continue;
           }
           if (_retryDelay > Duration.zero) {
-            _mirrorCooldownUntil[endpoint] =
-                DateTime.now().add(_mirrorCooldownDuration);
+            _mirrorCooldownUntil[endpoint] = DateTime.now().add(
+              response.statusCode == 429
+                  ? _mirrorCooldownDuration
+                  : _transientCooldownDuration,
+            );
           }
           break;
         } on OsmPlacesCancelledException {
@@ -682,9 +760,17 @@ class OsmPlacesService {
           debugPrint(
             '[OsmPlacesService] Overpass $endpoint returned invalid/error HTTP 200 payload: ${e.message}',
           );
-          if (e.permanent && _retryDelay > Duration.zero) {
-            _mirrorCooldownUntil[endpoint] =
-                DateTime.now().add(_mirrorCooldownDuration);
+          if (_retryDelay > Duration.zero) {
+            if (e.permanent) {
+              _permanentCooldownMirrors.add(endpoint);
+              _mirrorCooldownUntil[endpoint] = DateTime.now().add(
+                _mirrorCooldownDuration,
+              );
+            } else {
+              _mirrorCooldownUntil[endpoint] = DateTime.now().add(
+                _transientCooldownDuration,
+              );
+            }
           }
           break;
         } on TimeoutException catch (e) {
@@ -692,9 +778,12 @@ class OsmPlacesService {
           debugPrint(
             '[OsmPlacesService] Overpass $endpoint timed out after ${mirrorTimeout.inSeconds}s (attempt ${attempt + 1}/2)',
           );
-          if (_enablePhotonFallback && _retryDelay > Duration.zero) {
-            _mirrorCooldownUntil[endpoint] =
-                DateTime.now().add(_mirrorCooldownDuration);
+          if (_retryDelay > Duration.zero) {
+            _mirrorCooldownUntil[endpoint] = DateTime.now().add(
+              _transientCooldownDuration,
+            );
+          }
+          if (orderedEndpoints.length > 1 || _enablePhotonFallback) {
             break;
           }
           if (attempt == 0) {
@@ -711,20 +800,39 @@ class OsmPlacesService {
             '[OsmPlacesService] Overpass $endpoint error (attempt ${attempt + 1}/2): $e',
           );
           _checkNotCancelled(cancelToken);
-          // Do not retry non-transient socket/CORS/TLS errors when another mirror or Photon exists.
           if (_retryDelay > Duration.zero) {
-            _mirrorCooldownUntil[endpoint] =
-                DateTime.now().add(_mirrorCooldownDuration);
+            _mirrorCooldownUntil[endpoint] = DateTime.now().add(
+              _transientCooldownDuration,
+            );
           }
           break;
         }
       }
     }
 
-    if (lastStatusCode != null && _retryableStatusCodes.contains(lastStatusCode)) {
+    if (lastStatusCode != null &&
+        _forbiddenStatusCodes.contains(lastStatusCode)) {
+      throw OsmPlacesException(
+        'OpenStreetMap server denied access (HTTP $lastStatusCode). Please try again shortly.',
+        statusCode: lastStatusCode,
+      );
+    }
+    if (lastStatusCode == 429) {
+      throw const OsmPlacesException(
+        'OpenStreetMap rate limit reached (HTTP 429). Please wait a moment and tap Retry.',
+        statusCode: 429,
+      );
+    }
+    if (lastStatusCode != null &&
+        _retryableStatusCodes.contains(lastStatusCode)) {
       throw OsmPlacesException(
         'OpenStreetMap servers are temporarily overloaded (HTTP $lastStatusCode). Please try again shortly.',
         statusCode: lastStatusCode,
+      );
+    }
+    if (lastError is TimeoutException) {
+      throw const OsmPlacesException(
+        'OpenStreetMap request timed out. Please check your connection and tap Retry.',
       );
     }
     throw OsmPlacesException(
@@ -744,7 +852,8 @@ class OsmPlacesService {
       throw const _OverpassResponseError('Empty Overpass response body');
     }
     if (trimmed.startsWith('<')) {
-      final isBrokenDb = trimmed.contains('open64') ||
+      final isBrokenDb =
+          trimmed.contains('open64') ||
           trimmed.contains('osm3s_osm_base') ||
           trimmed.contains('OSM3S Response');
       throw _OverpassResponseError(
@@ -763,22 +872,27 @@ class OsmPlacesService {
     final errorField = decoded['error']?.toString().trim();
     if (errorField != null && errorField.isNotEmpty) {
       final lower = errorField.toLowerCase();
-      final isPermanent = lower.contains('permanently banned') ||
+      final isPermanent =
+          lower.contains('permanently banned') ||
           lower.contains('forbidden') ||
           lower.contains('blocked');
-      throw _OverpassResponseError(
-        errorField,
-        permanent: isPermanent,
-      );
+      throw _OverpassResponseError(errorField, permanent: isPermanent);
     }
 
     final remarkField = decoded['remark']?.toString().trim();
     final hasElements = decoded['elements'] is List;
-    if (!hasElements && remarkField != null && remarkField.isNotEmpty) {
+    final elementsList = hasElements ? (decoded['elements'] as List) : const [];
+    if (remarkField != null &&
+        remarkField.isNotEmpty &&
+        (!hasElements ||
+            elementsList.isEmpty ||
+            remarkField.toLowerCase().contains('runtime error'))) {
       throw _OverpassResponseError('Overpass remark: $remarkField');
     }
     if (!hasElements) {
-      throw const _OverpassResponseError('Overpass JSON missing elements array');
+      throw const _OverpassResponseError(
+        'Overpass JSON missing elements array',
+      );
     }
 
     return decoded;
@@ -796,9 +910,12 @@ class OsmPlacesService {
         return Duration(seconds: seconds.clamp(1, 10));
       }
     }
-    final multiplier = (1 << attempt) * (isRateLimit ? 2 : 1);
+    final baseMs =
+        (_retryDelay.inMilliseconds * (1 << attempt) * (isRateLimit ? 2 : 1))
+            .clamp(0, 8000);
+    final jitterFactor = 0.85 + (_jitterRandom.nextDouble() * 0.30);
     return Duration(
-      milliseconds: (_retryDelay.inMilliseconds * multiplier).clamp(0, 8000),
+      milliseconds: (baseMs * jitterFactor).round().clamp(0, 9000),
     );
   }
 
@@ -1111,8 +1228,8 @@ class OsmPlacesService {
       );
     }
 
-    final searchTerm = categoryType != 'All' &&
-            !qLower.contains(catLower.replaceAll('s', ''))
+    final searchTerm =
+        categoryType != 'All' && !qLower.contains(catLower.replaceAll('s', ''))
         ? '$trimmedQuery $categoryType'
         : trimmedQuery;
 
@@ -1163,7 +1280,27 @@ class OsmPlacesService {
     }
   }
 
-  Future<void> _enforceNominatimRateLimit({OsmRequestToken? cancelToken}) async {
+  Future<void> _enforceOverpassRateLimit(
+    String host,
+    OsmRequestToken? cancelToken,
+  ) async {
+    if (_retryDelay < const Duration(milliseconds: 100)) return;
+    final last = _lastOverpassRequestByHost[host];
+    if (last != null) {
+      final elapsed = DateTime.now().difference(last);
+      if (elapsed < _overpassMinInterval) {
+        await _raceWithCancel(
+          Future.delayed(_overpassMinInterval - elapsed),
+          cancelToken,
+        );
+      }
+    }
+    _lastOverpassRequestByHost[host] = DateTime.now();
+  }
+
+  Future<void> _enforceNominatimRateLimit({
+    OsmRequestToken? cancelToken,
+  }) async {
     if (_retryDelay == Duration.zero) return;
     final last = _lastNominatimRequestAt;
     if (last != null) {
@@ -1246,8 +1383,9 @@ class OsmPlacesService {
             continue;
           }
           if (_retryDelay > Duration.zero) {
-            _nominatimCooldownUntil =
-                DateTime.now().add(_mirrorCooldownDuration);
+            _nominatimCooldownUntil = DateTime.now().add(
+              _mirrorCooldownDuration,
+            );
           }
           throw OsmPlacesException(
             'Search service unavailable (HTTP $lastStatus). Please retry.',
@@ -1255,8 +1393,9 @@ class OsmPlacesService {
           );
         } on TimeoutException {
           if (_retryDelay > Duration.zero) {
-            _nominatimCooldownUntil =
-                DateTime.now().add(_mirrorCooldownDuration);
+            _nominatimCooldownUntil = DateTime.now().add(
+              _mirrorCooldownDuration,
+            );
           }
           rethrow;
         }
@@ -1361,11 +1500,14 @@ class OsmPlacesService {
         } on OsmPlacesCancelledException {
           rethrow;
         } catch (photonErr) {
-          debugPrint('[OsmPlacesService] Photon text search failed: $photonErr');
+          debugPrint(
+            '[OsmPlacesService] Photon text search failed: $photonErr',
+          );
         }
       }
 
-      final stale = _searchCache[cacheKey] ??
+      final stale =
+          _searchCache[cacheKey] ??
           await _loadPersistedPlaces(
             'search_$cacheKey',
             'search_${categoryType.toLowerCase()}',
@@ -1418,15 +1560,15 @@ class OsmPlacesService {
     if (!_enablePersistentCache) return null;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString('$_persistedNearbyPrefix$cacheKey') ??
+      final raw =
+          prefs.getString('$_persistedNearbyPrefix$cacheKey') ??
           prefs.getString('$_persistedNearbyPrefix$catKey');
       if (raw == null || raw.isEmpty) return null;
       final decoded = json.decode(raw) as Map<String, dynamic>;
       final cachedAt =
           DateTime.tryParse(decoded['cachedAt']?.toString() ?? '') ??
-              DateTime.now();
-      final provider =
-          decoded['provider']?.toString() ?? 'OpenStreetMap Cache';
+          DateTime.now();
+      final provider = decoded['provider']?.toString() ?? 'OpenStreetMap Cache';
       final list = (decoded['places'] as List<dynamic>? ?? const [])
           .whereType<Map>()
           .map((m) => NearbyPlace.fromJson(Map<String, dynamic>.from(m)))
@@ -1450,12 +1592,14 @@ class OsmPlacesService {
           'format': 'jsonv2',
         },
       );
-      final response =
-          await _client.get(uri, headers: _osmHeaders).timeout(_timeout);
+      final response = await _client
+          .get(uri, headers: _osmHeaders)
+          .timeout(_timeout);
       if (response.statusCode == 200) {
         final data = json.decode(response.body) as Map<String, dynamic>;
         final address = data['address'] as Map<String, dynamic>? ?? {};
-        final area = address['suburb'] ??
+        final area =
+            address['suburb'] ??
             address['city'] ??
             address['town'] ??
             address['state_district'];
@@ -1524,14 +1668,11 @@ class OsmPlacesService {
       );
     }
 
-    // Tight timeout + quadtile-ordered center tags only (drops unnecessary geometry nodes).
-    return '[out:json][timeout:6][maxsize:1048576];(${filterBuffer.toString()});out tags center qt 25;';
+    // Tight timeout + 16 MiB memory allowance + quadtile-ordered center tags only.
+    return '[out:json][timeout:10][maxsize:16777216];(${filterBuffer.toString()});out tags center qt 25;';
   }
 
-  String _inferCategoryFromNominatim(
-    Map<String, dynamic> raw,
-    String query,
-  ) {
+  String _inferCategoryFromNominatim(Map<String, dynamic> raw, String query) {
     final category = (raw['category'] ?? '').toString().toLowerCase();
     final type = (raw['type'] ?? '').toString().toLowerCase();
     final q = query.toLowerCase();
@@ -1565,7 +1706,8 @@ class OsmPlacesService {
     const r = 6371.0;
     final dLat = (lat2 - lat1) * (math.pi / 180);
     final dLon = (lon2 - lon1) * (math.pi / 180);
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final a =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(lat1 * (math.pi / 180)) *
             math.cos(lat2 * (math.pi / 180)) *
             math.sin(dLon / 2) *

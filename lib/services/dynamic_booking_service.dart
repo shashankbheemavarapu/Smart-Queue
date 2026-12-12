@@ -10,8 +10,8 @@ class DynamicBookingService {
   DynamicBookingService({
     AppointmentRepository? appointmentRepository,
     QueueRepository? queueRepository,
-  })  : _appointmentRepo = appointmentRepository ?? AppointmentRepository(),
-        _queueRepo = queueRepository ?? QueueRepository();
+  }) : _appointmentRepo = appointmentRepository ?? AppointmentRepository(),
+       _queueRepo = queueRepository ?? QueueRepository();
 
   Future<AppointmentModel> bookAppointment({
     required String userId,

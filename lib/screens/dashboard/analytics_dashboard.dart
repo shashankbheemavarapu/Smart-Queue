@@ -36,55 +36,86 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
   }
 
   Future<void> _fetchStats() async {
-    final stats = await ApiService.getDashboardStats();
-    final tokens = await QueueRepository().watchMyTokens().first;
-    final appointments = await AppointmentRepository().watchMyAppointments().first;
-    final bookings = await BookingRepository().watchMyBookings().first;
+    try {
+      final results = await Future.wait<dynamic>([
+        QueueRepository().watchMyTokens().first,
+        AppointmentRepository().watchMyAppointments().first,
+        BookingRepository().watchMyBookings().first,
+      ]);
+      final tokens = results[0] as List<dynamic>;
+      final appointments = results[1] as List<dynamic>;
+      final bookings = results[2] as List<dynamic>;
 
-    final countsPerWeekday = List<int>.filled(7, 0);
-    final allDates = <DateTime>[
-      ...tokens.map((e) => e.createdAt),
-      ...appointments.map((e) => e.createdAt),
-      ...bookings.map((e) => e.createdAt),
-    ];
+      final stats = ApiService.computeDashboardStatsFromLists(
+        tokens: tokens,
+        appointments: appointments,
+        bookings: bookings,
+      );
 
-    for (final dt in allDates) {
-      final idx = (dt.weekday - 1).clamp(0, 6);
-      countsPerWeekday[idx]++;
-    }
-    final maxDay = countsPerWeekday.reduce((a, b) => a > b ? a : b);
-    final normalizedWeekly = maxDay == 0
-        ? const [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        : countsPerWeekday.map((c) => (c / maxDay).clamp(0.0, 1.0)).toList();
+      final countsPerWeekday = List<int>.filled(7, 0);
+      final allDates = <DateTime>[
+        ...tokens.map((e) => e.createdAt as DateTime),
+        ...appointments.map((e) => e.createdAt as DateTime),
+        ...bookings.map((e) => e.createdAt as DateTime),
+      ];
 
-    final now = DateTime.now();
-    final monthlyHours = List<double>.filled(6, 0);
-    for (final t in tokens) {
-      final monthDiff = (now.year - t.createdAt.year) * 12 +
-          (now.month - t.createdAt.month);
-      if (monthDiff >= 0 && monthDiff < 6) {
-        monthlyHours[5 - monthDiff] += t.estimatedWaitMinutes / 60.0;
+      for (final dt in allDates) {
+        final idx = (dt.weekday - 1).clamp(0, 6);
+        countsPerWeekday[idx]++;
       }
-    }
-    for (final a in appointments) {
-      final monthDiff = (now.year - a.createdAt.year) * 12 +
-          (now.month - a.createdAt.month);
-      if (monthDiff >= 0 && monthDiff < 6) {
-        monthlyHours[5 - monthDiff] += 0.35;
-      }
-    }
+      final maxDay = countsPerWeekday.reduce((a, b) => a > b ? a : b);
+      final normalizedWeekly = maxDay == 0
+          ? const [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+          : countsPerWeekday.map((c) => (c / maxDay).clamp(0.0, 1.0)).toList();
 
-    if (mounted) {
-      setState(() {
-        _stats = stats;
-        _hasRealData = allDates.isNotEmpty;
-        _weeklyActivity = normalizedWeekly;
-        _monthlySpots = List.generate(
-          6,
-          (i) => FlSpot(i.toDouble(), double.parse(monthlyHours[i].toStringAsFixed(2))),
-        );
-        _isLoading = false;
-      });
+      final now = DateTime.now();
+      final monthlyHours = List<double>.filled(6, 0);
+      for (final t in tokens) {
+        final createdAt = t.createdAt as DateTime;
+        final monthDiff =
+            (now.year - createdAt.year) * 12 + (now.month - createdAt.month);
+        if (monthDiff >= 0 && monthDiff < 6) {
+          monthlyHours[5 - monthDiff] +=
+              ((t.estimatedWaitMinutes as num?)?.toInt() ?? 0) / 60.0;
+        }
+      }
+      for (final a in appointments) {
+        final createdAt = a.createdAt as DateTime;
+        final monthDiff =
+            (now.year - createdAt.year) * 12 + (now.month - createdAt.month);
+        if (monthDiff >= 0 && monthDiff < 6) {
+          monthlyHours[5 - monthDiff] += 0.35;
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _stats = stats;
+          _hasRealData = allDates.isNotEmpty;
+          _weeklyActivity = normalizedWeekly;
+          _monthlySpots = List.generate(
+            6,
+            (i) => FlSpot(
+              i.toDouble(),
+              double.parse(monthlyHours[i].toStringAsFixed(2)),
+            ),
+          );
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _stats ??= const {
+            'queues_joined': 0,
+            'time_saved': '0m',
+            'most_visited': 'None yet',
+            'avg_duration': '0m',
+            'ai_score': 0,
+          };
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -106,7 +137,13 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
     return Scaffold(
       backgroundColor: context.colors.background,
       appBar: AppBar(
-        title: Text('Personal Analytics', style: TextStyle(fontWeight: FontWeight.bold, color: context.colors.textPrimary)),
+        title: Text(
+          'Personal Analytics',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: context.colors.textPrimary,
+          ),
+        ),
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
@@ -119,12 +156,23 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
             ),
             child: Row(
               children: [
-                FaIcon(FontAwesomeIcons.bolt, color: context.colors.primary, size: 14),
+                FaIcon(
+                  FontAwesomeIcons.bolt,
+                  color: context.colors.primary,
+                  size: 14,
+                ),
                 SizedBox(width: 6),
-                Text('AI Score: $aiScore', style: TextStyle(color: context.colors.primary, fontWeight: FontWeight.bold, fontSize: 12)),
+                Text(
+                  'AI Score: $aiScore',
+                  style: TextStyle(
+                    color: context.colors.primary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
               ],
             ),
-          )
+          ),
         ],
       ),
       body: SingleChildScrollView(
@@ -133,12 +181,21 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildSummaryGrid(context, queuesJoined, timeSaved, mostVisited, avgDuration),
+            _buildSummaryGrid(
+              context,
+              queuesJoined,
+              timeSaved,
+              mostVisited,
+              avgDuration,
+            ),
             if (!_hasRealData) ...[
               const SizedBox(height: 12),
               Text(
                 'No completed queue activity yet — stats update automatically as you join queues and book appointments.',
-                style: TextStyle(color: context.colors.textSecondary, fontSize: 12),
+                style: TextStyle(
+                  color: context.colors.textSecondary,
+                  fontSize: 12,
+                ),
               ),
             ],
             SizedBox(height: 24),
@@ -156,29 +213,73 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
     );
   }
 
-  Widget _buildSummaryGrid(BuildContext context, String qJoined, String tSaved, String mVisited, String aDuration) {
+  Widget _buildSummaryGrid(
+    BuildContext context,
+    String qJoined,
+    String tSaved,
+    String mVisited,
+    String aDuration,
+  ) {
     return Column(
       children: [
         Row(
           children: [
-            Expanded(child: _buildInfoCard(context, 'Queues Joined', qJoined, FontAwesomeIcons.usersLine, context.colors.primary)),
+            Expanded(
+              child: _buildInfoCard(
+                context,
+                'Queues Joined',
+                qJoined,
+                FontAwesomeIcons.usersLine,
+                context.colors.primary,
+              ),
+            ),
             SizedBox(width: 16),
-            Expanded(child: _buildInfoCard(context, 'Time Saved', tSaved, FontAwesomeIcons.clock, context.colors.success)),
+            Expanded(
+              child: _buildInfoCard(
+                context,
+                'Time Saved',
+                tSaved,
+                FontAwesomeIcons.clock,
+                context.colors.success,
+              ),
+            ),
           ],
         ),
         SizedBox(height: 16),
         Row(
           children: [
-            Expanded(child: _buildInfoCard(context, 'Most Visited', mVisited, FontAwesomeIcons.hospital, context.colors.warning)),
+            Expanded(
+              child: _buildInfoCard(
+                context,
+                'Most Visited',
+                mVisited,
+                FontAwesomeIcons.hospital,
+                context.colors.warning,
+              ),
+            ),
             SizedBox(width: 16),
-            Expanded(child: _buildInfoCard(context, 'Avg Duration', aDuration, FontAwesomeIcons.stopwatch, context.colors.error)),
+            Expanded(
+              child: _buildInfoCard(
+                context,
+                'Avg Duration',
+                aDuration,
+                FontAwesomeIcons.stopwatch,
+                context.colors.error,
+              ),
+            ),
           ],
         ),
       ],
     );
   }
 
-  Widget _buildInfoCard(BuildContext context, String title, String value, IconData icon, Color color) {
+  Widget _buildInfoCard(
+    BuildContext context,
+    String title,
+    String value,
+    IconData icon,
+    Color color,
+  ) {
     return GlassCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -193,9 +294,19 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
             child: Icon(icon, color: color, size: 20),
           ),
           SizedBox(height: 16),
-          Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: context.colors.textPrimary)),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: context.colors.textPrimary,
+            ),
+          ),
           SizedBox(height: 4),
-          Text(title, style: TextStyle(color: context.colors.textSecondary, fontSize: 12)),
+          Text(
+            title,
+            style: TextStyle(color: context.colors.textSecondary, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -210,8 +321,15 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Monthly Time Saved (Hours)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              Icon(FontAwesomeIcons.chartLine, color: context.colors.primary, size: 16),
+              Text(
+                'Monthly Time Saved (Hours)',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+              Icon(
+                FontAwesomeIcons.chartLine,
+                color: context.colors.primary,
+                size: 16,
+              ),
             ],
           ),
           SizedBox(height: 24),
@@ -219,25 +337,50 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
             height: 180,
             child: LineChart(
               LineChartData(
-                gridData: FlGridData(show: true, drawVerticalLine: false, horizontalInterval: 5),
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  horizontalInterval: 5,
+                ),
                 titlesData: FlTitlesData(
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 30,
                       getTitlesWidget: (value, meta) {
-                        var style = TextStyle(color: context.colors.textSecondary, fontSize: 12);
+                        var style = TextStyle(
+                          color: context.colors.textSecondary,
+                          fontSize: 12,
+                        );
                         Widget text;
                         switch (value.toInt()) {
-                          case 0: text = Text('Jan', style: style); break;
-                          case 1: text = Text('Feb', style: style); break;
-                          case 2: text = Text('Mar', style: style); break;
-                          case 3: text = Text('Apr', style: style); break;
-                          case 4: text = Text('May', style: style); break;
-                          case 5: text = Text('Jun', style: style); break;
-                          default: text = Text(''); break;
+                          case 0:
+                            text = Text('Jan', style: style);
+                            break;
+                          case 1:
+                            text = Text('Feb', style: style);
+                            break;
+                          case 2:
+                            text = Text('Mar', style: style);
+                            break;
+                          case 3:
+                            text = Text('Apr', style: style);
+                            break;
+                          case 4:
+                            text = Text('May', style: style);
+                            break;
+                          case 5:
+                            text = Text('Jun', style: style);
+                            break;
+                          default:
+                            text = Text('');
+                            break;
                         }
                         return SideTitleWidget(meta: meta, child: text);
                       },
@@ -260,7 +403,10 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
                     belowBarData: BarAreaData(
                       show: true,
                       gradient: LinearGradient(
-                        colors: [context.colors.primary.withValues(alpha: 0.3), context.colors.primary.withValues(alpha: 0.0)],
+                        colors: [
+                          context.colors.primary.withValues(alpha: 0.3),
+                          context.colors.primary.withValues(alpha: 0.0),
+                        ],
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                       ),
@@ -281,7 +427,10 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Weekly Activity Heatmap', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          Text(
+            'Weekly Activity Heatmap',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
           SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -302,18 +451,28 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
                       heightFactor: activity[index],
                       child: Container(
                         decoration: BoxDecoration(
-                          color: activity[index] > 0.7 ? context.colors.error : (activity[index] > 0.3 ? context.colors.warning : context.colors.success),
+                          color: activity[index] > 0.7
+                              ? context.colors.error
+                              : (activity[index] > 0.3
+                                    ? context.colors.warning
+                                    : context.colors.success),
                           borderRadius: BorderRadius.circular(15),
                         ),
                       ),
                     ),
                   ),
                   SizedBox(height: 8),
-                  Text(days[index], style: TextStyle(color: context.colors.textSecondary, fontSize: 12)),
+                  Text(
+                    days[index],
+                    style: TextStyle(
+                      color: context.colors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
                 ],
               );
             }),
-          )
+          ),
         ],
       ),
     );
@@ -330,21 +489,41 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
               color: context.colors.success.withValues(alpha: 0.1),
               shape: BoxShape.circle,
             ),
-            child: FaIcon(FontAwesomeIcons.leaf, color: context.colors.success, size: 28),
+            child: FaIcon(
+              FontAwesomeIcons.leaf,
+              color: context.colors.success,
+              size: 28,
+            ),
           ),
           SizedBox(width: 20),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Eco Impact', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(
+                  'Eco Impact',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
                 SizedBox(height: 4),
-                Text('24kg CO₂ Saved', style: TextStyle(color: context.colors.success, fontSize: 20, fontWeight: FontWeight.w900)),
+                Text(
+                  '24kg CO₂ Saved',
+                  style: TextStyle(
+                    color: context.colors.success,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
                 SizedBox(height: 4),
-                Text('By avoiding unnecessary travel for wait times.', style: TextStyle(color: context.colors.textSecondary.withValues(alpha: 0.8), fontSize: 12)),
+                Text(
+                  'By avoiding unnecessary travel for wait times.',
+                  style: TextStyle(
+                    color: context.colors.textSecondary.withValues(alpha: 0.8),
+                    fontSize: 12,
+                  ),
+                ),
               ],
             ),
-          )
+          ),
         ],
       ),
     );
@@ -352,17 +531,40 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
 
   Widget _buildAchievements(BuildContext context) {
     final badges = [
-      {'name': 'Queue Ninja', 'icon': FontAwesomeIcons.userNinja, 'color': Colors.purple},
-      {'name': 'Time Saver', 'icon': FontAwesomeIcons.hourglassHalf, 'color': context.colors.primary},
-      {'name': 'Smart Citizen', 'icon': FontAwesomeIcons.city, 'color': Colors.blue},
-      {'name': 'Healthcare Hero', 'icon': FontAwesomeIcons.staffSnake, 'color': context.colors.error},
-      {'name': 'Temple Express', 'icon': FontAwesomeIcons.om, 'color': context.colors.warning},
+      {
+        'name': 'Queue Ninja',
+        'icon': FontAwesomeIcons.userNinja,
+        'color': Colors.purple,
+      },
+      {
+        'name': 'Time Saver',
+        'icon': FontAwesomeIcons.hourglassHalf,
+        'color': context.colors.primary,
+      },
+      {
+        'name': 'Smart Citizen',
+        'icon': FontAwesomeIcons.city,
+        'color': Colors.blue,
+      },
+      {
+        'name': 'Healthcare Hero',
+        'icon': FontAwesomeIcons.staffSnake,
+        'color': context.colors.error,
+      },
+      {
+        'name': 'Temple Express',
+        'icon': FontAwesomeIcons.om,
+        'color': context.colors.warning,
+      },
     ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Achievement Badges', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        Text(
+          'Achievement Badges',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        ),
         SizedBox(height: 16),
         SizedBox(
           height: 110,
@@ -383,18 +585,31 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
                       decoration: BoxDecoration(
                         color: (badge['color'] as Color).withValues(alpha: 0.1),
                         shape: BoxShape.circle,
-                        border: Border.all(color: (badge['color'] as Color).withValues(alpha: 0.3), width: 2),
+                        border: Border.all(
+                          color: (badge['color'] as Color).withValues(
+                            alpha: 0.3,
+                          ),
+                          width: 2,
+                        ),
                       ),
                       child: Center(
-                        child: FaIcon(badge['icon'] as IconData, color: badge['color'] as Color, size: 24),
+                        child: FaIcon(
+                          badge['icon'] as IconData,
+                          color: badge['color'] as Color,
+                          size: 24,
+                        ),
                       ),
                     ),
                     SizedBox(height: 8),
                     Text(
                       badge['name'] as String,
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
-                    )
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: context.colors.textPrimary,
+                      ),
+                    ),
                   ],
                 ),
               );

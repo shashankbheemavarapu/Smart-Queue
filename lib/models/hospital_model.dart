@@ -1,4 +1,3 @@
-
 class HospitalModel {
   final String hospitalId;
   final String name;

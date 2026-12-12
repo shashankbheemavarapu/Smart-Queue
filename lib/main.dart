@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -11,33 +13,40 @@ import 'screens/auth/login_screen.dart';
 import 'screens/auth/onboarding_screen.dart';
 import 'screens/dashboard/home_dashboard.dart';
 import 'services/auth_service.dart';
+import 'services/notification_service.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_provider.dart';
 
 Future<void> main() async {
-  runZonedGuarded<Future<void>>(() async {
-    WidgetsFlutterBinding.ensureInitialized();
-    Object? initError;
-    try {
-      await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform,
-      );
-    } catch (e) {
-      initError = e;
-    }
+  runZonedGuarded<Future<void>>(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      Object? initError;
+      try {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
+      } catch (e) {
+        initError = e;
+      }
 
-    runApp(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider(create: (_) => ThemeProvider()),
-        ],
-        child: SmartQueueApp(firebaseInitError: initError),
-      ),
-    );
-  }, (error, stackTrace) {
-    debugPrint('Uncaught zone error: $error\n$stackTrace');
-  });
+      runApp(
+        MultiProvider(
+          providers: [ChangeNotifierProvider(create: (_) => ThemeProvider())],
+          child: SmartQueueApp(firebaseInitError: initError),
+        ),
+      );
+      if (!kIsWeb) {
+        FirebaseMessaging.onBackgroundMessage(
+          smartQueueBackgroundMessageHandler,
+        );
+      }
+    },
+    (error, stackTrace) {
+      debugPrint('Uncaught zone error: $error\n$stackTrace');
+    },
+  );
 }
 
 class SmartQueueApp extends StatelessWidget {
@@ -89,11 +98,7 @@ class _FirebaseInitErrorScreen extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.cloud_off_rounded,
-                    size: 56,
-                    color: colors.error,
-                  ),
+                  Icon(Icons.cloud_off_rounded, size: 56, color: colors.error),
                   const SizedBox(height: 16),
                   Text(
                     'Unable to Connect to Firebase',
@@ -180,7 +185,8 @@ class _AuthGateState extends State<AuthGate> {
               return _buildLoadingScaffold(context);
             }
             final data = profileSnap.data;
-            final onboardingDone = data?['onboardingCompleted'] == true ||
+            final onboardingDone =
+                data?['onboardingCompleted'] == true ||
                 (_seenLocalOnboarding == true && data == null);
             if (data != null && data['onboardingCompleted'] == false) {
               return const OnboardingScreen(isSignedInUser: true);

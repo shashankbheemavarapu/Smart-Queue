@@ -81,7 +81,10 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   }
 
   @override
-  ThemeExtension<AppThemeColors> lerp(covariant ThemeExtension<AppThemeColors>? other, double t) {
+  ThemeExtension<AppThemeColors> lerp(
+    covariant ThemeExtension<AppThemeColors>? other,
+    double t,
+  ) {
     if (other is! AppThemeColors) {
       return this;
     }
@@ -101,8 +104,16 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       warning: Color.lerp(warning, other.warning, t)!,
       error: Color.lerp(error, other.error, t)!,
       info: Color.lerp(info, other.info, t)!,
-      primaryGradient: LinearGradient.lerp(primaryGradient, other.primaryGradient, t)!,
-      glassGradient: LinearGradient.lerp(glassGradient, other.glassGradient, t)!,
+      primaryGradient: LinearGradient.lerp(
+        primaryGradient,
+        other.primaryGradient,
+        t,
+      )!,
+      glassGradient: LinearGradient.lerp(
+        glassGradient,
+        other.glassGradient,
+        t,
+      )!,
     );
   }
 }
@@ -116,40 +127,37 @@ class AppColors {
   // Primary & Secondary
   static const Color primary = Color(0xFF0A84FF);
   static const Color secondary = Color(0xFF00D1FF);
-  
+
   // Accents
   static const Color neonBlue = Color(0xFF00F0FF);
   static const Color iceBlue = Color(0xFFE5F7FF);
-  
+
   // Backgrounds
   static const Color background = Color(0xFFF7FAFF);
   static const Color accent = Color(0xFFEAF6FF);
   static const Color cardBackground = Color(0xFFFFFFFF);
   static const Color darkBackground = Color(0xFF0B0F19);
-  
+
   // Text Colors
   static const Color textPrimary = Color(0xFF1E293B);
   static const Color textSecondary = Color(0xFF64748B);
   static const Color textLight = Color(0xFFFFFFFF);
-  
+
   // Status Colors
   static const Color success = Color(0xFF10B981);
   static const Color warning = Color(0xFFF59E0B);
   static const Color error = Color(0xFFEF4444);
   static const Color info = Color(0xFF3B82F6);
-  
+
   // Gradients
   static const LinearGradient primaryGradient = LinearGradient(
     colors: [primary, secondary],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
-  
+
   static const LinearGradient glassGradient = LinearGradient(
-    colors: [
-      Color(0x99FFFFFF),
-      Color(0x33FFFFFF),
-    ],
+    colors: [Color(0x99FFFFFF), Color(0x33FFFFFF)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );

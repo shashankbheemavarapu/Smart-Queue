@@ -92,7 +92,9 @@ class _ServicesScreenState extends State<ServicesScreen> {
   List<NearbyPlace> _sortResults(List<NearbyPlace> items) {
     final sorted = List<NearbyPlace>.from(items);
     if (_sortBy == 'Name A-Z') {
-      sorted.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      sorted.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
     } else {
       sorted.sort((a, b) => a.distanceInKm.compareTo(b.distanceInKm));
     }
@@ -294,7 +296,9 @@ class _ServicesScreenState extends State<ServicesScreen> {
       _sortBy = _sortBy == 'Nearest' ? 'Name A-Z' : 'Nearest';
       final copy = List<NearbyPlace>.from(_results);
       if (_sortBy == 'Name A-Z') {
-        copy.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        copy.sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
       } else {
         copy.sort((a, b) => a.distanceInKm.compareTo(b.distanceInKm));
       }
@@ -319,7 +323,9 @@ class _ServicesScreenState extends State<ServicesScreen> {
     if (isTemple) {
       destination = TempleDetailsScreen(temple: _toTempleMock(place));
     } else if (isRestaurant) {
-      destination = RestaurantDetailsScreen(restaurant: _toRestaurantMock(place));
+      destination = RestaurantDetailsScreen(
+        restaurant: _toRestaurantMock(place),
+      );
     } else if (placeCat.contains('gov') ||
         placeCat.contains('office') ||
         placeCat.contains('bank') ||
@@ -328,10 +334,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
     } else {
       destination = HospitalDetailsScreen(place: place);
     }
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => destination),
-    );
+    Navigator.push(context, MaterialPageRoute(builder: (_) => destination));
   }
 
   @override
@@ -422,8 +425,10 @@ class _ServicesScreenState extends State<ServicesScreen> {
               : null,
           filled: true,
           fillColor: colors.cardBackground,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 10,
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
             borderSide: BorderSide(color: Theme.of(context).dividerColor),
@@ -459,15 +464,11 @@ class _ServicesScreenState extends State<ServicesScreen> {
           children: [
             FlutterMap(
               mapController: _mapController,
-              options: MapOptions(
-                initialCenter: center,
-                initialZoom: 12.8,
-              ),
+              options: MapOptions(initialCenter: center, initialZoom: 12.8),
               children: [
                 TileLayer(
                   key: ValueKey(_tileLayerVersion),
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.smartqueue.app',
                   maxZoom: 19,
                   errorTileCallback: (tile, error, stackTrace) {
@@ -496,34 +497,34 @@ class _ServicesScreenState extends State<ServicesScreen> {
                         ),
                       ),
                     ),
-                    ..._results.take(20).map(
-                          (place) => Marker(
-                            point: LatLng(place.latitude, place.longitude),
-                            width: 32,
-                            height: 32,
-                            child: Tooltip(
-                              message: place.name,
-                              child: GestureDetector(
-                                onTap: () => _navigateToPlace(place),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0EA5E9),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Colors.white,
-                                      width: 2,
-                                    ),
-                                  ),
-                                  child: const Icon(
-                                    Icons.location_on,
-                                    color: Colors.white,
-                                    size: 16,
-                                  ),
+                    ..._results.map(
+                      (place) => Marker(
+                        point: LatLng(place.latitude, place.longitude),
+                        width: 32,
+                        height: 32,
+                        child: Tooltip(
+                          message: place.name,
+                          child: GestureDetector(
+                            onTap: () => _navigateToPlace(place),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0EA5E9),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 2,
                                 ),
+                              ),
+                              child: const Icon(
+                                Icons.location_on,
+                                color: Colors.white,
+                                size: 16,
                               ),
                             ),
                           ),
                         ),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -536,8 +537,10 @@ class _ServicesScreenState extends State<ServicesScreen> {
                   color: colors.cardBackground.withValues(alpha: 0.94),
                   borderRadius: BorderRadius.circular(20),
                   child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -581,8 +584,10 @@ class _ServicesScreenState extends State<ServicesScreen> {
               bottom: 8,
               left: 8,
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: colors.cardBackground.withValues(alpha: 0.9),
                   borderRadius: BorderRadius.circular(14),
@@ -1025,88 +1030,11 @@ class _ServicesScreenState extends State<ServicesScreen> {
   }
 
   TempleBookingMock _toTempleMock(NearbyPlace place) {
-    final lowerName = place.name.toLowerCase();
-    for (final t in mockTemples) {
-      if (t.name.toLowerCase().contains(lowerName) ||
-          lowerName.contains(t.name.toLowerCase())) {
-        return t;
-      }
-    }
-    return TempleBookingMock(
-      id: place.placeId,
-      name: place.name,
-      location: place.address,
-      imageUrl: place.imageUrl ?? 'assets/images/tirumala.png',
-      status: place.openNow ? 'OPEN NOW' : 'CLOSED',
-      queueStatus: place.avgWaitMinutes < 20
-          ? 'Low Crowd'
-          : (place.avgWaitMinutes > 40 ? 'Heavy Crowd' : 'Moderate Crowd'),
-      waitTime: '${place.avgWaitMinutes} min',
-      crowdLevel: place.estimatedCrowdLevel,
-      bestTime: '6:00 AM – 8:30 AM',
-      bestDay: 'Tuesday',
-      slotsLeft: '250',
-      nextSlot: '11:00 AM',
-      bookingType: 'Darshan Booking',
-      rating: place.rating,
-      openingTime: '5:00 AM',
-      suprabhathamTime: '4:30 AM',
-      closingTime: '10:00 PM',
-      freeDarshanWait: '${place.avgWaitMinutes + 15} min',
-      specialEntryWait: '${place.avgWaitMinutes} min',
-      specialEntryPrice: '₹200',
-      vipDarshanWait: '10 min',
-      vipDarshanPrice: '₹500',
-      sevaAvailable: true,
-      forecastMorning: 0.5,
-      forecastAfternoon: 0.6,
-      forecastEvening: 0.4,
-      forecastNight: 0.2,
-      facilities: const ['Parking', 'Drinking Water', 'Wheelchair Access'],
-    );
+    return TempleBookingMock.fromNearbyPlace(place);
   }
 
   RestaurantMock _toRestaurantMock(NearbyPlace place) {
-    final lowerName = place.name.toLowerCase();
-    for (final r in mockRestaurants) {
-      if (r.name.toLowerCase().contains(lowerName) ||
-          lowerName.contains(r.name.toLowerCase())) {
-        return r;
-      }
-    }
-    return RestaurantMock(
-      id: place.placeId,
-      name: place.name,
-      cuisine: 'Multi-Cuisine • Dining',
-      location: place.address,
-      distanceKm: place.distanceInKm,
-      rating: place.rating,
-      imageUrl:
-          place.imageUrl ??
-          'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?q=80&w=400&auto=format&fit=crop',
-      status: place.openNow ? 'OPEN NOW' : 'CLOSED',
-      queueStatus: place.avgWaitMinutes < 20
-          ? 'Tables Available'
-          : (place.avgWaitMinutes > 40 ? 'Heavy Crowd' : 'Moderate Crowd'),
-      waitTimeMinutes: place.avgWaitMinutes,
-      preOrderAvailable: true,
-      openingTime: '11:00 AM',
-      lunchTimings: '12:00 PM – 3:30 PM',
-      dinnerTimings: '7:00 PM – 11:00 PM',
-      twoSeaterStatus: 'Available',
-      fourSeaterStatus: '${place.avgWaitMinutes} min wait',
-      familyTableStatus: '${place.avgWaitMinutes + 10} min wait',
-      partyHallStatus: 'Reservation Only',
-      forecastLunch: 0.5,
-      forecastEvening: 0.4,
-      forecastDinner: 0.7,
-      forecastLateNight: 0.3,
-      facilities: const ['Parking', 'AC Dining', 'UPI Accepted'],
-      starters: const [],
-      mainCourse: const [],
-      desserts: const [],
-      beverages: const [],
-    );
+    return RestaurantMock.fromNearbyPlace(place);
   }
 
   Widget _buildServiceCard(NearbyPlace place) {

@@ -13,7 +13,8 @@ class RestaurantMenuScreen extends StatefulWidget {
   State<RestaurantMenuScreen> createState() => _RestaurantMenuScreenState();
 }
 
-class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with SingleTickerProviderStateMixin {
+class _RestaurantMenuScreenState extends State<RestaurantMenuScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
   final Map<RestaurantMenuItem, int> _cart = {};
 
@@ -55,7 +56,10 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
   }
 
   double get _totalPrice {
-    return _cart.entries.fold(0.0, (sum, entry) => sum + (entry.key.price * entry.value));
+    return _cart.entries.fold(
+      0.0,
+      (sum, entry) => sum + (entry.key.price * entry.value),
+    );
   }
 
   @override
@@ -72,10 +76,22 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.restaurant.name,
-                style: GoogleFonts.poppins(color: const Color(0xFF0F172A), fontWeight: FontWeight.bold, fontSize: 16)),
-            Text('Browse Menu & Pre-Order',
-                style: GoogleFonts.poppins(color: const Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w500)),
+            Text(
+              widget.restaurant.name,
+              style: GoogleFonts.poppins(
+                color: const Color(0xFF0F172A),
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+            Text(
+              'Browse Menu & Pre-Order',
+              style: GoogleFonts.poppins(
+                color: const Color(0xFF64748B),
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ],
         ),
         bottom: TabBar(
@@ -83,7 +99,10 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
           labelColor: const Color(0xFFEA580C),
           unselectedLabelColor: const Color(0xFF64748B),
           indicatorColor: const Color(0xFFEA580C),
-          labelStyle: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.bold),
+          labelStyle: GoogleFonts.poppins(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+          ),
           tabs: const [
             Tab(text: 'Starters'),
             Tab(text: 'Mains'),
@@ -106,10 +125,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
 
           // Sticky Bottom Cart & Group order
           if (_totalItems > 0)
-            Positioned(
-              left: 0, right: 0, bottom: 0,
-              child: _buildCartPanel(),
-            ),
+            Positioned(left: 0, right: 0, bottom: 0, child: _buildCartPanel()),
         ],
       ),
     );
@@ -140,7 +156,11 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
         ],
       ),
       padding: const EdgeInsets.all(12),
@@ -154,23 +174,33 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
                 borderRadius: BorderRadius.circular(16),
                 child: CachedNetworkImage(
                   imageUrl: item.imageUrl,
-                  width: 90, height: 90,
+                  width: 90,
+                  height: 90,
                   fit: BoxFit.cover,
                 ),
               ),
               Positioned(
-                top: 6, left: 6,
+                top: 6,
+                left: 6,
                 child: Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: item.isVeg ? const Color(0xFF22C55E) : const Color(0xFFEF4444), width: 1),
+                    border: Border.all(
+                      color: item.isVeg
+                          ? const Color(0xFF22C55E)
+                          : const Color(0xFFEF4444),
+                      width: 1,
+                    ),
                   ),
                   child: Container(
-                    width: 6, height: 6,
+                    width: 6,
+                    height: 6,
                     decoration: BoxDecoration(
-                      color: item.isVeg ? const Color(0xFF22C55E) : const Color(0xFFEF4444),
+                      color: item.isVeg
+                          ? const Color(0xFF22C55E)
+                          : const Color(0xFFEF4444),
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -187,12 +217,20 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
               children: [
                 Text(
                   item.name,
-                  style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.bold, color: const Color(0xFF0F172A)),
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: const Color(0xFF0F172A),
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   item.description,
-                  style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B), height: 1.4),
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    color: const Color(0xFF64748B),
+                    height: 1.4,
+                  ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -201,32 +239,65 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
                   children: [
                     const Icon(Icons.star, color: Color(0xFFF59E0B), size: 12),
                     const SizedBox(width: 3),
-                    Text('${item.rating}', style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF334155))),
+                    Text(
+                      '${item.rating}',
+                      style: GoogleFonts.poppins(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF334155),
+                      ),
+                    ),
                     const SizedBox(width: 10),
-                    const Icon(Icons.access_time, color: Color(0xFF94A3B8), size: 12),
+                    const Icon(
+                      Icons.access_time,
+                      color: Color(0xFF94A3B8),
+                      size: 12,
+                    ),
                     const SizedBox(width: 3),
-                    Text('${item.prepTimeMinutes} min prep', style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B))),
+                    Text(
+                      '${item.prepTimeMinutes} min prep',
+                      style: GoogleFonts.poppins(
+                        fontSize: 11,
+                        color: const Color(0xFF64748B),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('₹${item.price.toInt()}',
-                        style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.bold, color: const Color(0xFFF97316))),
-                    
+                    Text(
+                      '₹${item.price.toInt()}',
+                      style: GoogleFonts.poppins(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFFF97316),
+                      ),
+                    ),
+
                     // Quantity selector
                     if (qty == 0)
                       SizedBox(
-                        height: 30, width: 72,
+                        height: 30,
+                        width: 72,
                         child: OutlinedButton(
                           onPressed: () => _addItem(item),
                           style: OutlinedButton.styleFrom(
                             side: const BorderSide(color: Color(0xFFEA580C)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(15),
+                            ),
                             padding: EdgeInsets.zero,
                           ),
-                          child: Text('ADD +', style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFFEA580C))),
+                          child: Text(
+                            'ADD +',
+                            style: GoogleFonts.poppins(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: const Color(0xFFEA580C),
+                            ),
+                          ),
                         ),
                       )
                     else
@@ -242,17 +313,34 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
-                              icon: const Icon(Icons.remove, size: 14, color: Color(0xFFEA580C)),
+                              icon: const Icon(
+                                Icons.remove,
+                                size: 14,
+                                color: Color(0xFFEA580C),
+                              ),
                               onPressed: () => _removeItem(item),
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(),
                             ),
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                              child: Text('$qty', style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.bold, color: const Color(0xFFEA580C))),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text(
+                                '$qty',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: const Color(0xFFEA580C),
+                                ),
+                              ),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.add, size: 14, color: Color(0xFFEA580C)),
+                              icon: const Icon(
+                                Icons.add,
+                                size: 14,
+                                color: Color(0xFFEA580C),
+                              ),
                               onPressed: () => _addItem(item),
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(),
@@ -278,7 +366,11 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 16, offset: const Offset(0, 8)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
         ],
       ),
       padding: const EdgeInsets.all(20),
@@ -291,27 +383,44 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
               const SizedBox(width: 8),
               Text(
                 '👨‍👩‍👧 Group Order',
-                style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.bold, color: const Color(0xFF0F172A)),
+                style: GoogleFonts.poppins(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF0F172A),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
             'Share this queue with friends and let everyone add their food items.',
-            style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFF64748B), height: 1.4),
+            style: GoogleFonts.poppins(
+              fontSize: 11.5,
+              color: const Color(0xFF64748B),
+              height: 1.4,
+            ),
           ),
           const SizedBox(height: 14),
-          Text('Current Group:', style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF475569))),
+          Text(
+            'Current Group:',
+            style: GoogleFonts.poppins(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: const Color(0xFF475569),
+            ),
+          ),
           const SizedBox(height: 6),
           Row(
             children: [
-              Builder(builder: (context) {
-                final displayName = AuthService().currentUserDisplayName;
-                final initial = displayName.isNotEmpty
-                    ? displayName[0].toUpperCase()
-                    : 'G';
-                return _avatar(initial, displayName);
-              }),
+              Builder(
+                builder: (context) {
+                  final displayName = AuthService().currentUserDisplayName;
+                  final initial = displayName.isNotEmpty
+                      ? displayName[0].toUpperCase()
+                      : 'G';
+                  return _avatar(initial, displayName);
+                },
+              ),
               const SizedBox(width: 8),
               _avatar('A', 'Arun'),
               const SizedBox(width: 8),
@@ -322,20 +431,41 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Group Total: ₹1,845', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.bold, color: const Color(0xFF1E293B))),
+              Text(
+                'Group Total: ₹1,845',
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF1E293B),
+                ),
+              ),
               SizedBox(
                 height: 36,
                 child: ElevatedButton.icon(
                   onPressed: () {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Order sharing link copied to clipboard!'), backgroundColor: Color(0xFF22C55E)),
+                      const SnackBar(
+                        content: Text(
+                          'Order sharing link copied to clipboard!',
+                        ),
+                        backgroundColor: Color(0xFF22C55E),
+                      ),
                     );
                   },
                   icon: const Icon(Icons.share, size: 14, color: Colors.white),
-                  label: Text('Share Order Link', style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                  label: Text(
+                    'Share Order Link',
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFEA580C),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
                   ),
                 ),
               ),
@@ -353,10 +483,23 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
         CircleAvatar(
           radius: 12,
           backgroundColor: const Color(0xFFFED7AA),
-          child: Text(initial, style: GoogleFonts.poppins(fontSize: 9, fontWeight: FontWeight.bold, color: const Color(0xFFC2410C))),
+          child: Text(
+            initial,
+            style: GoogleFonts.poppins(
+              fontSize: 9,
+              fontWeight: FontWeight.bold,
+              color: const Color(0xFFC2410C),
+            ),
+          ),
         ),
         const SizedBox(width: 4),
-        Text(name, style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF475569))),
+        Text(
+          name,
+          style: GoogleFonts.poppins(
+            fontSize: 11,
+            color: const Color(0xFF475569),
+          ),
+        ),
       ],
     );
   }
@@ -368,7 +511,11 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 20, offset: const Offset(0, -4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
         ],
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -381,12 +528,30 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
             children: [
               Row(
                 children: [
-                  const Icon(Icons.shopping_cart, color: Color(0xFFEA580C), size: 20),
+                  const Icon(
+                    Icons.shopping_cart,
+                    color: Color(0xFFEA580C),
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
-                  Text('🛒 $_totalItems Items', style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.bold, color: const Color(0xFF1E293B))),
+                  Text(
+                    '🛒 $_totalItems Items',
+                    style: GoogleFonts.poppins(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: const Color(0xFF1E293B),
+                    ),
+                  ),
                 ],
               ),
-              Text('Total: ₹${_totalPrice.toInt()}', style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.bold, color: const Color(0xFFEA580C))),
+              Text(
+                'Total: ₹${_totalPrice.toInt()}',
+                style: GoogleFonts.poppins(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFFEA580C),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -402,8 +567,20 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('${entry.key.name} ×${entry.value}', style: GoogleFonts.poppins(fontSize: 13, color: const Color(0xFF475569))),
-                      Text('₹${(entry.key.price * entry.value).toInt()}', style: GoogleFonts.poppins(fontSize: 13, color: const Color(0xFF64748B))),
+                      Text(
+                        '${entry.key.name} ×${entry.value}',
+                        style: GoogleFonts.poppins(
+                          fontSize: 13,
+                          color: const Color(0xFF475569),
+                        ),
+                      ),
+                      Text(
+                        '₹${(entry.key.price * entry.value).toInt()}',
+                        style: GoogleFonts.poppins(
+                          fontSize: 13,
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
                     ],
                   ),
                 );
@@ -420,18 +597,23 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [Color(0xFFF97316), Color(0xFFEA580C)],
-                  begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 borderRadius: BorderRadius.circular(25),
                 boxShadow: [
-                  BoxShadow(color: const Color(0xFFEA580C).withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4)),
+                  BoxShadow(
+                    color: const Color(0xFFEA580C).withOpacity(0.3),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
                 ],
               ),
               child: ElevatedButton(
                 onPressed: () {
-                  final List<Map<String, dynamic>> itemsList = _cart.entries.map((e) => {
-                    'item': e.key,
-                    'qty': e.value,
-                  }).toList();
+                  final List<Map<String, dynamic>> itemsList = _cart.entries
+                      .map((e) => {'item': e.key, 'qty': e.value})
+                      .toList();
 
                   Navigator.push(
                     context,
@@ -447,9 +629,18 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> with Single
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.transparent,
                   shadowColor: Colors.transparent,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(25),
+                  ),
                 ),
-                child: Text('Continue Pre-Order', style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white)),
+                child: Text(
+                  'Continue Pre-Order',
+                  style: GoogleFonts.poppins(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: Colors.white,
+                  ),
+                ),
               ),
             ),
           ),

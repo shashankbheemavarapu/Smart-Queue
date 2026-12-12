@@ -136,9 +136,13 @@ class _SignupScreenState extends State<SignupScreen>
                           child: Center(
                             child: DesktopScrollbar(
                               child: SingleChildScrollView(
-                                padding: const EdgeInsets.symmetric(vertical: 24),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 24,
+                                ),
                                 child: ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 440),
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 440,
+                                  ),
                                   child: _buildSignupCard(),
                                 ),
                               ),
@@ -203,7 +207,11 @@ class _SignupScreenState extends State<SignupScreen>
               ),
             ),
             child: const Center(
-              child: FaIcon(FontAwesomeIcons.qrcode, color: Colors.white, size: 32),
+              child: FaIcon(
+                FontAwesomeIcons.qrcode,
+                color: Colors.white,
+                size: 32,
+              ),
             ),
           ),
           const SizedBox(height: 24),
@@ -243,7 +251,11 @@ class _SignupScreenState extends State<SignupScreen>
             ),
           ),
           child: const Center(
-            child: FaIcon(FontAwesomeIcons.qrcode, color: Colors.white, size: 28),
+            child: FaIcon(
+              FontAwesomeIcons.qrcode,
+              color: Colors.white,
+              size: 28,
+            ),
           ),
         ),
         const SizedBox(height: 14),
@@ -305,10 +317,7 @@ class _SignupScreenState extends State<SignupScreen>
                   ),
                   child: Text(
                     _errorMessage!,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                    ),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
                   ),
                 ),
               ],
@@ -372,7 +381,8 @@ class _SignupScreenState extends State<SignupScreen>
                       onTap: _isLoading
                           ? null
                           : () => setState(
-                              () => _acceptedTerms = !_acceptedTerms),
+                              () => _acceptedTerms = !_acceptedTerms,
+                            ),
                       child: Text(
                         'I agree to the Terms of Service & Privacy Policy',
                         style: TextStyle(
@@ -534,10 +544,16 @@ class _SignupBackgroundPainter extends CustomPainter {
     final p2 = Paint()
       ..color = const Color(0xFF0A84FF).withValues(alpha: 0.14)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 90);
-    canvas.drawCircle(Offset(center1.dx + offset, center1.dy - offset),
-        size.shortestSide * 0.35, p1);
-    canvas.drawCircle(Offset(center2.dx - offset, center2.dy + offset),
-        size.shortestSide * 0.4, p2);
+    canvas.drawCircle(
+      Offset(center1.dx + offset, center1.dy - offset),
+      size.shortestSide * 0.35,
+      p1,
+    );
+    canvas.drawCircle(
+      Offset(center2.dx - offset, center2.dy + offset),
+      size.shortestSide * 0.4,
+      p2,
+    );
   }
 
   @override

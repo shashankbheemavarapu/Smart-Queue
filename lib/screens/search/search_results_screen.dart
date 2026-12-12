@@ -230,88 +230,11 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
   }
 
   TempleBookingMock _toTempleMock(NearbyPlace place) {
-    final lowerName = place.name.toLowerCase();
-    for (final t in mockTemples) {
-      if (t.name.toLowerCase().contains(lowerName) ||
-          lowerName.contains(t.name.toLowerCase())) {
-        return t;
-      }
-    }
-    return TempleBookingMock(
-      id: place.placeId,
-      name: place.name,
-      location: place.address,
-      imageUrl: place.imageUrl ?? 'assets/images/tirumala.png',
-      status: place.openNow ? 'OPEN NOW' : 'CLOSED',
-      queueStatus: place.avgWaitMinutes < 20
-          ? 'Low Crowd'
-          : (place.avgWaitMinutes > 40 ? 'Heavy Crowd' : 'Moderate Crowd'),
-      waitTime: '${place.avgWaitMinutes} min',
-      crowdLevel: place.estimatedCrowdLevel,
-      bestTime: '6:00 AM – 8:30 AM',
-      bestDay: 'Tuesday',
-      slotsLeft: '250',
-      nextSlot: '11:00 AM',
-      bookingType: 'Darshan Booking',
-      rating: place.rating,
-      openingTime: '5:00 AM',
-      suprabhathamTime: '4:30 AM',
-      closingTime: '10:00 PM',
-      freeDarshanWait: '${place.avgWaitMinutes + 15} min',
-      specialEntryWait: '${place.avgWaitMinutes} min',
-      specialEntryPrice: '₹200',
-      vipDarshanWait: '10 min',
-      vipDarshanPrice: '₹500',
-      sevaAvailable: true,
-      forecastMorning: 0.5,
-      forecastAfternoon: 0.6,
-      forecastEvening: 0.4,
-      forecastNight: 0.2,
-      facilities: const ['Parking', 'Drinking Water', 'Wheelchair Access'],
-    );
+    return TempleBookingMock.fromNearbyPlace(place);
   }
 
   RestaurantMock _toRestaurantMock(NearbyPlace place) {
-    final lowerName = place.name.toLowerCase();
-    for (final r in mockRestaurants) {
-      if (r.name.toLowerCase().contains(lowerName) ||
-          lowerName.contains(r.name.toLowerCase())) {
-        return r;
-      }
-    }
-    return RestaurantMock(
-      id: place.placeId,
-      name: place.name,
-      cuisine: 'Multi-Cuisine • Dining',
-      location: place.address,
-      distanceKm: place.distanceInKm,
-      rating: place.rating,
-      imageUrl:
-          place.imageUrl ??
-          'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?q=80&w=400&auto=format&fit=crop',
-      status: place.openNow ? 'OPEN NOW' : 'CLOSED',
-      queueStatus: place.avgWaitMinutes < 20
-          ? 'Tables Available'
-          : (place.avgWaitMinutes > 40 ? 'Heavy Crowd' : 'Moderate Crowd'),
-      waitTimeMinutes: place.avgWaitMinutes,
-      preOrderAvailable: true,
-      openingTime: '11:00 AM',
-      lunchTimings: '12:00 PM – 3:30 PM',
-      dinnerTimings: '7:00 PM – 11:00 PM',
-      twoSeaterStatus: 'Available',
-      fourSeaterStatus: '${place.avgWaitMinutes} min wait',
-      familyTableStatus: '${place.avgWaitMinutes + 10} min wait',
-      partyHallStatus: 'Reservation Only',
-      forecastLunch: 0.5,
-      forecastEvening: 0.4,
-      forecastDinner: 0.7,
-      forecastLateNight: 0.3,
-      facilities: const ['Parking', 'AC Dining', 'UPI Accepted'],
-      starters: const [],
-      mainCourse: const [],
-      desserts: const [],
-      beverages: const [],
-    );
+    return RestaurantMock.fromNearbyPlace(place);
   }
 
   @override
@@ -759,8 +682,11 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
             ),
             child: Row(
               children: [
-                Icon(Icons.history_toggle_off,
-                    size: 16, color: context.colors.primary),
+                Icon(
+                  Icons.history_toggle_off,
+                  size: 16,
+                  color: context.colors.primary,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -856,39 +782,41 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: () {
-            final resultType = _detectResultType(place);
-            final Widget destination;
-            if (resultType == 'temple') {
-              destination = TempleDetailsScreen(temple: _toTempleMock(place));
-            } else if (resultType == 'restaurant') {
-              destination = RestaurantDetailsScreen(restaurant: _toRestaurantMock(place));
-            } else if (resultType == 'place') {
-              destination = PlaceDetailsScreen(place: place);
-            } else {
-              destination = HospitalDetailsScreen(place: place);
-            }
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => destination),
-            );
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                // Icon
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: iconBgColor,
-                    borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(20),
+            onTap: () {
+              final resultType = _detectResultType(place);
+              final Widget destination;
+              if (resultType == 'temple') {
+                destination = TempleDetailsScreen(temple: _toTempleMock(place));
+              } else if (resultType == 'restaurant') {
+                destination = RestaurantDetailsScreen(
+                  restaurant: _toRestaurantMock(place),
+                );
+              } else if (resultType == 'place') {
+                destination = PlaceDetailsScreen(place: place);
+              } else {
+                destination = HospitalDetailsScreen(place: place);
+              }
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => destination),
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  // Icon
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: iconBgColor,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(iconData, color: iconColor, size: 20),
                   ),
-                  child: Icon(iconData, color: iconColor, size: 20),
-                ),
-                const SizedBox(width: 16),
+                  const SizedBox(width: 16),
                   // Titles
                   Expanded(
                     child: Column(

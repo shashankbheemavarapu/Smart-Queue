@@ -216,10 +216,7 @@ void main() {
         fakeAuth.nextError = FirebaseAuthException(code: 'user-disabled');
         await tester.tap(find.text('Continue'));
         await tester.pump(const Duration(milliseconds: 200));
-        expect(
-          find.text('This account has been disabled.'),
-          findsOneWidget,
-        );
+        expect(find.text('This account has been disabled.'), findsOneWidget);
 
         ScaffoldMessenger.of(
           tester.element(find.byType(LoginScreen)),

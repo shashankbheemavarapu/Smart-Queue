@@ -20,11 +20,9 @@ class BookingRepository {
   final FirebaseFirestore? _injectedFirestore;
   final AuthService _authService;
 
-  BookingRepository({
-    FirebaseFirestore? firestore,
-    AuthService? authService,
-  })  : _injectedFirestore = firestore,
-        _authService = authService ?? AuthService();
+  BookingRepository({FirebaseFirestore? firestore, AuthService? authService})
+    : _injectedFirestore = firestore,
+      _authService = authService ?? AuthService();
 
   bool get _isReady => Firebase.apps.isNotEmpty || _injectedFirestore != null;
 
@@ -48,8 +46,11 @@ class BookingRepository {
 
     final current = now ?? DateTime.now();
     final today = DateTime(current.year, current.month, current.day);
-    final selectedDay =
-        DateTime(bookingDate.year, bookingDate.month, bookingDate.day);
+    final selectedDay = DateTime(
+      bookingDate.year,
+      bookingDate.month,
+      bookingDate.day,
+    );
     if (selectedDay.isBefore(today)) {
       throw const BookingException(
         'Cannot book a slot for a past date. Please choose today or an upcoming date.',
@@ -58,9 +59,10 @@ class BookingRepository {
 
     // If booking for today and slot is formatted like "11:00 AM", ensure it hasn't passed.
     if (selectedDay.isAtSameMomentAs(today)) {
-      final slotMatch =
-          RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)$', caseSensitive: false)
-              .firstMatch(trimmedSlot);
+      final slotMatch = RegExp(
+        r'^(\d{1,2}):(\d{2})\s*(AM|PM)$',
+        caseSensitive: false,
+      ).firstMatch(trimmedSlot);
       if (slotMatch != null) {
         var hour = int.parse(slotMatch.group(1)!);
         final minute = int.parse(slotMatch.group(2)!);
@@ -98,7 +100,8 @@ class BookingRepository {
       if (b.placeId != safePlaceId || b.bookingType != bookingType) {
         return false;
       }
-      final sameDay = b.bookingDate.year == bookingDate.year &&
+      final sameDay =
+          b.bookingDate.year == bookingDate.year &&
           b.bookingDate.month == bookingDate.month &&
           b.bookingDate.day == bookingDate.day;
       return sameDay && b.timeSlot.trim().toLowerCase() == normalizedSlot;
@@ -172,8 +175,9 @@ class BookingRepository {
           .collection('bookings')
           .where('userId', isEqualTo: uid)
           .get();
-      final existing = existingSnap.docs
-          .map((d) => BookingModel.fromFirestore(d.data(), d.id));
+      final existing = existingSnap.docs.map(
+        (d) => BookingModel.fromFirestore(d.data(), d.id),
+      );
       if (hasDuplicateSlotBooking(
         existingBookings: existing,
         placeId: safePlaceId,
@@ -377,12 +381,15 @@ class BookingRepository {
               : null;
           final lockRef = queueRef?.collection('active_users').doc(uid);
 
-          final tokenSnap =
-              tokenRef != null ? await transaction.get(tokenRef) : null;
-          final queueSnap =
-              queueRef != null ? await transaction.get(queueRef) : null;
-          final lockSnap =
-              lockRef != null ? await transaction.get(lockRef) : null;
+          final tokenSnap = tokenRef != null
+              ? await transaction.get(tokenRef)
+              : null;
+          final queueSnap = queueRef != null
+              ? await transaction.get(queueRef)
+              : null;
+          final lockSnap = lockRef != null
+              ? await transaction.get(lockRef)
+              : null;
 
           transaction.update(bookingRef, {
             'status': 'cancelled',
@@ -414,8 +421,9 @@ class BookingRepository {
                 (queueSnap.data()!['waitingCount'] as num?)?.toInt() ?? 0;
             if (prevWaiting >= 1) {
               transaction.update(queueRef, {
-                'waitingCount':
-                    QueueRepository.decrementedWaitingCount(prevWaiting),
+                'waitingCount': QueueRepository.decrementedWaitingCount(
+                  prevWaiting,
+                ),
                 'lastCancelledTokenId': matchingTokenId,
                 'updatedAt': FieldValue.serverTimestamp(),
               });
@@ -448,11 +456,11 @@ class BookingRepository {
         .where('userId', isEqualTo: uid)
         .snapshots()
         .map((snap) {
-      final list = snap.docs
-          .map((d) => BookingModel.fromFirestore(d.data(), d.id))
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
+          final list = snap.docs
+              .map((d) => BookingModel.fromFirestore(d.data(), d.id))
+              .toList();
+          list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return list;
+        });
   }
 }

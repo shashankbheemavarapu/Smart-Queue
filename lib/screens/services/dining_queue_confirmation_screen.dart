@@ -153,8 +153,10 @@ class _DiningQueueConfirmationScreenState
                 ),
               ),
               const SizedBox(height: 12),
-              _confirmRow('Current Queue Wait',
-                  '~${widget.restaurant.waitTimeMinutes} min'),
+              _confirmRow(
+                'Current Queue Wait',
+                '~${widget.restaurant.waitTimeMinutes} min',
+              ),
               const Divider(height: 24),
               _confirmRow('Order Items', '${widget.cartItems.length}'),
               const Divider(height: 24),
@@ -383,8 +385,9 @@ class _DiningQueueConfirmationScreenState
         final int? ahead = (queue != null && myPosition != null)
             ? math.max(0, myPosition - queue.nowServingNumber - 1)
             : null;
-        final String aheadLabel =
-            ahead != null ? '#$ahead ahead' : 'Unavailable';
+        final String aheadLabel = ahead != null
+            ? '#$ahead ahead'
+            : 'Unavailable';
         final String estLabel = (ahead != null && queue != null)
             ? '${ahead * queue.avgServiceMinutes} min'
             : 'Unavailable';
@@ -698,7 +701,9 @@ class _DiningQueueConfirmationScreenState
             color: isActive ? color : Theme.of(context).dividerColor,
             shape: BoxShape.circle,
             border: Border.all(
-              color: isActive ? color.withValues(alpha: 0.3) : Colors.transparent,
+              color: isActive
+                  ? color.withValues(alpha: 0.3)
+                  : Colors.transparent,
               width: 4,
             ),
           ),

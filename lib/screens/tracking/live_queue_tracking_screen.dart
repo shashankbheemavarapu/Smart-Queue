@@ -69,7 +69,8 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
     _activePlaceId = widget.placeId ?? widget.hospitalId?.toString();
     _activePlaceName = widget.placeName;
     _userPosition = widget.tokenPosition;
-    _userToken = widget.tokenCode ??
+    _userToken =
+        widget.tokenCode ??
         (widget.isEmergency ? 'EMERGENCY-E1' : 'No Active Token');
     _hasActiveToken = widget.tokenCode != null || _activePlaceId != null;
 
@@ -77,8 +78,8 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
       // Offline/widget-test fallback clearly labeled as demo data.
       _isDemoFallback = true;
       _hasActiveToken = true;
-      _userToken = widget.tokenCode ??
-          (widget.isEmergency ? 'EMERGENCY-E1' : 'A-43');
+      _userToken =
+          widget.tokenCode ?? (widget.isEmergency ? 'EMERGENCY-E1' : 'A-43');
       _peopleAhead = widget.isEmergency ? 1 : 6;
       _progress = widget.isEmergency ? 0.9 : 0.65;
       _nowServingDisplay = widget.isEmergency ? 'EMERGENCY-E0' : 'A-37';
@@ -220,8 +221,9 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
   @override
   Widget build(BuildContext context) {
     final isMobile = context.isMobile;
-    final bottomClearance =
-        isMobile ? MediaQuery.of(context).padding.bottom + 104 : 32.0;
+    final bottomClearance = isMobile
+        ? MediaQuery.of(context).padding.bottom + 104
+        : 32.0;
 
     return Scaffold(
       backgroundColor: context.colors.background,
@@ -230,8 +232,8 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
           _activePlaceName != null
               ? 'Live • $_activePlaceName'
               : (widget.hospitalId != null
-                  ? 'Live Tracking • #${widget.hospitalId}'
-                  : 'Live Tracking'),
+                    ? 'Live Tracking • #${widget.hospitalId}'
+                    : 'Live Tracking'),
           style: TextStyle(
             fontWeight: FontWeight.bold,
             color: context.colors.textPrimary,
@@ -246,11 +248,14 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
             builder: (context, child) {
               return Container(
                 margin: const EdgeInsets.only(right: 16),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: context.colors.success
-                      .withOpacity(0.1 + (0.1 * _pulseController.value)),
+                  color: context.colors.success.withOpacity(
+                    0.1 + (0.1 * _pulseController.value),
+                  ),
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: context.colors.success),
                 ),
@@ -278,7 +283,7 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
                 ),
               );
             },
-          )
+          ),
         ],
       ),
       body: DesktopScrollbar(
@@ -323,42 +328,42 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
                   ),
                 )
               : context.isDesktop
-                  ? ResponsiveCenter(
-                      maxWidth: 1120,
-                      applyHorizontalPadding: false,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 560),
-                              child: Column(
-                                children: [
-                                  _buildSmartAlertBanner(),
-                                  const SizedBox(height: 20),
-                                  _buildMainTrackingCard(),
-                                ],
-                              ),
-                            ),
+              ? ResponsiveCenter(
+                  maxWidth: 1120,
+                  applyHorizontalPadding: false,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: Column(
+                            children: [
+                              _buildSmartAlertBanner(),
+                              const SizedBox(height: 20),
+                              _buildMainTrackingCard(),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          Expanded(child: _buildTimelineCard()),
-                        ],
+                        ),
                       ),
-                    )
-                  : ResponsiveCenter(
-                      maxWidth: 560,
-                      applyHorizontalPadding: false,
-                      child: Column(
-                        children: [
-                          _buildSmartAlertBanner(),
-                          const SizedBox(height: 24),
-                          _buildMainTrackingCard(),
-                          const SizedBox(height: 24),
-                          _buildTimelineCard(),
-                        ],
-                      ),
-                    ),
+                      const SizedBox(width: 24),
+                      Expanded(child: _buildTimelineCard()),
+                    ],
+                  ),
+                )
+              : ResponsiveCenter(
+                  maxWidth: 560,
+                  applyHorizontalPadding: false,
+                  child: Column(
+                    children: [
+                      _buildSmartAlertBanner(),
+                      const SizedBox(height: 24),
+                      _buildMainTrackingCard(),
+                      const SizedBox(height: 24),
+                      _buildTimelineCard(),
+                    ],
+                  ),
+                ),
         ),
       ),
     );
@@ -499,8 +504,9 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
               ],
             ),
             circularStrokeCap: CircularStrokeCap.round,
-            progressColor:
-                widget.isEmergency ? Colors.red : context.colors.primary,
+            progressColor: widget.isEmergency
+                ? Colors.red
+                : context.colors.primary,
             backgroundColor: Colors.grey.withOpacity(0.15),
           ),
           const SizedBox(height: 36),
@@ -601,7 +607,9 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('You have left the queue and cancelled your token.'),
+          content: const Text(
+            'You have left the queue and cancelled your token.',
+          ),
           backgroundColor: context.colors.success,
         ),
       );
@@ -655,7 +663,9 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
           ),
           _buildTimelineStep(
             'Approaching Counter',
-            isClose ? 'Prepare your documents' : 'Est. ~${_peopleAhead * _avgServiceMinutes} mins',
+            isClose
+                ? 'Prepare your documents'
+                : 'Est. ~${_peopleAhead * _avgServiceMinutes} mins',
             isCompleted: isClose,
             isCurrent: isClose && !isNext,
             isPulse: isClose && !isNext,
@@ -715,11 +725,12 @@ class _LiveQueueTrackingScreenState extends State<LiveQueueTrackingScreen>
                     boxShadow: isPulse
                         ? [
                             BoxShadow(
-                              color: context.colors.primary
-                                  .withOpacity(0.6 * _pulseController.value),
+                              color: context.colors.primary.withOpacity(
+                                0.6 * _pulseController.value,
+                              ),
                               blurRadius: 15,
                               spreadRadius: 5 * _pulseController.value,
-                            )
+                            ),
                           ]
                         : null,
                   ),

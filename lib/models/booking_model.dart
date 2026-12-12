@@ -34,16 +34,13 @@ class BookingModel {
     required this.createdAt,
   });
 
-  factory BookingModel.fromFirestore(
-    Map<String, dynamic> data,
-    String id,
-  ) {
+  factory BookingModel.fromFirestore(Map<String, dynamic> data, String id) {
     final rawCart = data['cartItems'];
     final parsedCart = rawCart is List
         ? rawCart
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList()
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
         : const <Map<String, dynamic>>[];
 
     return BookingModel(
@@ -61,8 +58,7 @@ class BookingModel {
       status: (data['status'] as String?) ?? 'confirmed',
       amount: (data['amount'] as num?)?.toDouble() ?? 0.0,
       cartItems: parsedCart,
-      createdAt:
-          (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
 

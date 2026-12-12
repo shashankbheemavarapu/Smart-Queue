@@ -41,7 +41,8 @@ class AppointmentModel {
       category: json['category'] ?? '',
       patientName: json['patientName'] ?? '',
       phone: json['phone'] ?? '',
-      appointmentDate: (json['appointmentDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      appointmentDate:
+          (json['appointmentDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
       appointmentTime: json['appointmentTime'] ?? '',
       tokenNumber: json['tokenNumber'] ?? '',
       bookingStatus: json['bookingStatus'] ?? 'pending',

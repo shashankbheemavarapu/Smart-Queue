@@ -1,18 +1,31 @@
+import 'nearby_place.dart';
+
 class TempleBookingMock {
   final String id;
   final String name;
   final String location;
   final String imageUrl;
-  final String status; // e.g. 'OPEN NOW', 'LIMITED SLOTS', 'FULLY BOOKED', 'SPECIAL DARSHAN', 'VIP AVAILABLE'
-  final String queueStatus; // e.g. 'Queue Free', 'Low Crowd', 'Moderate Crowd', 'Heavy Crowd', 'VIP Queue Available'
+  final String status;
+  final String queueStatus;
   final String waitTime;
-  final String crowdLevel; // Low, Medium, High
+  final String crowdLevel;
   final String bestTime;
   final String bestDay;
   final String slotsLeft;
   final String nextSlot;
   final String bookingType;
   final double rating;
+
+  // Verified OSM / Location metadata
+  final double? latitude;
+  final double? longitude;
+  final double? distanceKm;
+  final String? phoneNumber;
+  final String? website;
+  final String? openingHoursRaw;
+  final String? description;
+  final bool hasVerifiedHours;
+  final bool hasVerifiedRating;
 
   // Timings
   final String openingTime;
@@ -52,6 +65,15 @@ class TempleBookingMock {
     required this.nextSlot,
     required this.bookingType,
     required this.rating,
+    this.latitude,
+    this.longitude,
+    this.distanceKm,
+    this.phoneNumber,
+    this.website,
+    this.openingHoursRaw,
+    this.description,
+    this.hasVerifiedHours = false,
+    this.hasVerifiedRating = false,
     required this.openingTime,
     required this.suprabhathamTime,
     required this.closingTime,
@@ -68,6 +90,55 @@ class TempleBookingMock {
     required this.facilities,
     this.isReferenceSchedule = true,
   });
+
+  /// Builds a genuine live Temple view-model directly from OpenStreetMap data
+  /// without copying fabricated timings, prices, or crowd numbers.
+  factory TempleBookingMock.fromNearbyPlace(NearbyPlace place) {
+    final verifiedHours = place.hasVerifiedHours;
+    final hoursText = place.openingHours ?? 'Not available';
+    return TempleBookingMock(
+      id: place.placeId,
+      name: place.name,
+      location: place.address,
+      imageUrl: place.imageUrl ?? '',
+      status: !verifiedHours
+          ? 'HOURS N/A'
+          : (place.openNow ? 'OPEN NOW' : 'CLOSED'),
+      queueStatus: 'Firestore Live Queue',
+      waitTime: 'Live on join',
+      crowdLevel: 'Unverified',
+      bestTime: 'Not available',
+      bestDay: 'Not available',
+      slotsLeft: 'Live on booking',
+      nextSlot: 'Choose date & time',
+      bookingType: 'Darshan Booking',
+      rating: place.rating,
+      latitude: place.latitude,
+      longitude: place.longitude,
+      distanceKm: place.distanceInKm,
+      phoneNumber: place.phoneNumber,
+      website: place.website,
+      openingHoursRaw: place.openingHours,
+      description: place.description,
+      hasVerifiedHours: verifiedHours,
+      hasVerifiedRating: place.hasVerifiedRating,
+      openingTime: hoursText,
+      suprabhathamTime: 'Not available',
+      closingTime: 'Not available',
+      freeDarshanWait: 'Not available',
+      specialEntryWait: 'Not available',
+      specialEntryPrice: 'Not available',
+      vipDarshanWait: 'Not available',
+      vipDarshanPrice: 'Not available',
+      sevaAvailable: false,
+      forecastMorning: 0.0,
+      forecastAfternoon: 0.0,
+      forecastEvening: 0.0,
+      forecastNight: 0.0,
+      facilities: place.facilities,
+      isReferenceSchedule: false,
+    );
+  }
 }
 
 final List<TempleBookingMock> mockTemples = [
@@ -99,13 +170,22 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.8,
     forecastEvening: 0.4,
     forecastNight: 0.2,
-    facilities: ['Parking', 'Annadanam', 'Accommodation', 'Bus Service', 'Wheelchair Access', 'Free WiFi', 'Drinking Water'],
+    facilities: [
+      'Parking',
+      'Annadanam',
+      'Accommodation',
+      'Bus Service',
+      'Wheelchair Access',
+      'Free WiFi',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't2',
     name: 'Meenakshi Amman Temple',
     location: 'Madurai, Tamil Nadu',
-    imageUrl: 'https://images.unsplash.com/photo-1627885061413-548c2bc16db9?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1627885061413-548c2bc16db9?q=80&w=800&auto=format&fit=crop',
     status: 'OPEN NOW',
     queueStatus: 'Queue Free',
     waitTime: '8 min',
@@ -129,13 +209,19 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.3,
     forecastEvening: 0.7,
     forecastNight: 0.1,
-    facilities: ['Annadanam', 'Bus Service', 'Wheelchair Access', 'Drinking Water'],
+    facilities: [
+      'Annadanam',
+      'Bus Service',
+      'Wheelchair Access',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't3',
     name: 'Sri Ranganathaswamy Temple',
     location: 'Srirangam, Tamil Nadu',
-    imageUrl: 'https://images.unsplash.com/photo-1582560475093-ba66accbc424?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1582560475093-ba66accbc424?q=80&w=800&auto=format&fit=crop',
     status: 'VIP AVAILABLE',
     queueStatus: 'Low Crowd',
     waitTime: '12 min',
@@ -159,13 +245,20 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.4,
     forecastEvening: 0.8,
     forecastNight: 0.2,
-    facilities: ['Parking', 'Accommodation', 'Bus Service', 'Wheelchair Access', 'Drinking Water'],
+    facilities: [
+      'Parking',
+      'Accommodation',
+      'Bus Service',
+      'Wheelchair Access',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't4',
     name: 'Kashi Vishwanath Temple',
     location: 'Varanasi, Uttar Pradesh',
-    imageUrl: 'https://images.unsplash.com/photo-1561361513-2d000a50f0dc?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1561361513-2d000a50f0dc?q=80&w=800&auto=format&fit=crop',
     status: 'SPECIAL DARSHAN',
     queueStatus: 'Moderate Crowd',
     waitTime: '28 min',
@@ -189,13 +282,20 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.6,
     forecastEvening: 0.9,
     forecastNight: 0.3,
-    facilities: ['Annadanam', 'Accommodation', 'Wheelchair Access', 'Free WiFi', 'Drinking Water'],
+    facilities: [
+      'Annadanam',
+      'Accommodation',
+      'Wheelchair Access',
+      'Free WiFi',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't5',
     name: 'Sabarimala Temple',
     location: 'Pathanamthitta, Kerala',
-    imageUrl: 'https://images.unsplash.com/photo-1601056581177-3eec57813ba6?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1601056581177-3eec57813ba6?q=80&w=800&auto=format&fit=crop',
     status: 'LIMITED SLOTS',
     queueStatus: 'Heavy Crowd',
     waitTime: '96 min',
@@ -219,13 +319,21 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.8,
     forecastEvening: 0.9,
     forecastNight: 0.4,
-    facilities: ['Parking', 'Annadanam', 'Accommodation', 'Bus Service', 'Wheelchair Access', 'Drinking Water'],
+    facilities: [
+      'Parking',
+      'Annadanam',
+      'Accommodation',
+      'Bus Service',
+      'Wheelchair Access',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't6',
     name: 'Vaishno Devi Temple',
     location: 'Katra, Jammu & Kashmir',
-    imageUrl: 'https://images.unsplash.com/photo-1596489379685-61066d7bd492?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1596489379685-61066d7bd492?q=80&w=800&auto=format&fit=crop',
     status: 'VIP AVAILABLE',
     queueStatus: 'Low Crowd',
     waitTime: '14 min',
@@ -249,13 +357,21 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.5,
     forecastEvening: 0.3,
     forecastNight: 0.1,
-    facilities: ['Parking', 'Accommodation', 'Bus Service', 'Wheelchair Access', 'Free WiFi', 'Drinking Water'],
+    facilities: [
+      'Parking',
+      'Accommodation',
+      'Bus Service',
+      'Wheelchair Access',
+      'Free WiFi',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't7',
     name: 'Yadadri Lakshmi Narasimha Temple',
     location: 'Yadadri, Telangana',
-    imageUrl: 'https://images.unsplash.com/photo-1626016534601-7a7e71c05e91?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1626016534601-7a7e71c05e91?q=80&w=800&auto=format&fit=crop',
     status: 'OPEN NOW',
     queueStatus: 'Low Crowd',
     waitTime: '20 min',
@@ -285,7 +401,8 @@ final List<TempleBookingMock> mockTemples = [
     id: 't8',
     name: 'Guruvayur Temple',
     location: 'Guruvayur, Kerala',
-    imageUrl: 'https://images.unsplash.com/photo-1600093463592-8e36ae95ef56?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1600093463592-8e36ae95ef56?q=80&w=800&auto=format&fit=crop',
     status: 'OPEN NOW',
     queueStatus: 'Moderate Crowd',
     waitTime: '35 min',
@@ -309,13 +426,20 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.5,
     forecastEvening: 0.7,
     forecastNight: 0.2,
-    facilities: ['Parking', 'Annadanam', 'Accommodation', 'Wheelchair Access', 'Drinking Water'],
+    facilities: [
+      'Parking',
+      'Annadanam',
+      'Accommodation',
+      'Wheelchair Access',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't9',
     name: 'Mahakaleshwar Temple',
     location: 'Ujjain, Madhya Pradesh',
-    imageUrl: 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?q=80&w=800&auto=format&fit=crop',
     status: 'SPECIAL DARSHAN',
     queueStatus: 'Heavy Crowd',
     waitTime: '60 min',
@@ -339,13 +463,21 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.7,
     forecastEvening: 0.9,
     forecastNight: 0.3,
-    facilities: ['Annadanam', 'Accommodation', 'Bus Service', 'Wheelchair Access', 'Free WiFi', 'Drinking Water'],
+    facilities: [
+      'Annadanam',
+      'Accommodation',
+      'Bus Service',
+      'Wheelchair Access',
+      'Free WiFi',
+      'Drinking Water',
+    ],
   ),
   TempleBookingMock(
     id: 't10',
     name: 'Somnath Temple',
     location: 'Somnath, Gujarat',
-    imageUrl: 'https://images.unsplash.com/photo-1613628993003-080bbc3f2b20?q=80&w=800&auto=format&fit=crop',
+    imageUrl:
+        'https://images.unsplash.com/photo-1613628993003-080bbc3f2b20?q=80&w=800&auto=format&fit=crop',
     status: 'OPEN NOW',
     queueStatus: 'Queue Free',
     waitTime: '10 min',
@@ -369,6 +501,12 @@ final List<TempleBookingMock> mockTemples = [
     forecastAfternoon: 0.4,
     forecastEvening: 0.5,
     forecastNight: 0.1,
-    facilities: ['Parking', 'Annadanam', 'Accommodation', 'Wheelchair Access', 'Drinking Water'],
+    facilities: [
+      'Parking',
+      'Annadanam',
+      'Accommodation',
+      'Wheelchair Access',
+      'Drinking Water',
+    ],
   ),
 ];

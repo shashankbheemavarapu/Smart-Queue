@@ -8,13 +8,13 @@ class QueueBotAssistantSheet extends StatefulWidget {
   final double? latitude;
   final double? longitude;
 
-  const QueueBotAssistantSheet({
-    super.key,
-    this.latitude,
-    this.longitude,
-  });
+  const QueueBotAssistantSheet({super.key, this.latitude, this.longitude});
 
-  static void show(BuildContext context, {double? latitude, double? longitude}) {
+  static void show(
+    BuildContext context, {
+    double? latitude,
+    double? longitude,
+  }) {
     showAdaptiveSheet(
       context: context,
       builder: (context) => Padding(
@@ -37,8 +37,9 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
   final List<Map<String, String>> _messages = [
     {
       'sender': 'bot',
-      'text': '👋 Hi! I am QueueBot, your smart AI queue assistant. Ask me anything about nearby hospital wait times, temple darshan slots, or dining availability!'
-    }
+      'text':
+          '👋 Hi! I am QueueBot, your smart AI queue assistant. Ask me anything about nearby hospital wait times, temple darshan slots, or dining availability!',
+    },
   ];
 
   bool _isTyping = false;
@@ -54,7 +55,7 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
     'Shortest hospital queue near me',
     'Temple Darshan slots left',
     'Best dining spots with low wait',
-    'Emergency priority pass info'
+    'Emergency priority pass info',
   ];
 
   Future<void> _sendMessage(String text) async {
@@ -78,7 +79,8 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
         _isTyping = false;
         _messages.add({
           'sender': 'bot',
-          'text': (response['reply'] as String?) ??
+          'text':
+              (response['reply'] as String?) ??
               'Ask me about live hospital wait times, temple slots, or booking steps!',
         });
       });
@@ -112,7 +114,7 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
             color: Colors.black.withOpacity(0.2),
             blurRadius: 20,
             spreadRadius: 5,
-          )
+          ),
         ],
       ),
       child: Column(
@@ -121,7 +123,9 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
           Container(
             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: Colors.grey.withOpacity(0.15))),
+              border: Border(
+                bottom: BorderSide(color: Colors.grey.withOpacity(0.15)),
+              ),
             ),
             child: Row(
               children: [
@@ -131,7 +135,11 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
                     color: colors.primary.withOpacity(0.15),
                     shape: BoxShape.circle,
                   ),
-                  child: FaIcon(FontAwesomeIcons.robot, color: colors.primary, size: 20),
+                  child: FaIcon(
+                    FontAwesomeIcons.robot,
+                    color: colors.primary,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -159,7 +167,10 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
                           const SizedBox(width: 6),
                           Text(
                             'Live Crowd Analytics Active',
-                            style: TextStyle(fontSize: 11, color: colors.textSecondary),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.textSecondary,
+                            ),
                           ),
                         ],
                       ),
@@ -169,7 +180,7 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
-                )
+                ),
               ],
             ),
           ),
@@ -204,11 +215,17 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
                 return ActionChip(
                   label: Text(
                     prompt,
-                    style: TextStyle(fontSize: 12, color: colors.primary, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   backgroundColor: colors.primary.withOpacity(0.08),
                   side: BorderSide(color: colors.primary.withOpacity(0.3)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
                   onPressed: () => _sendMessage(prompt),
                 );
               },
@@ -227,10 +244,16 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
                     style: TextStyle(color: colors.textPrimary),
                     decoration: InputDecoration(
                       hintText: 'Ask QueueBot anything...',
-                      hintStyle: TextStyle(color: colors.textSecondary, fontSize: 14),
+                      hintStyle: TextStyle(
+                        color: colors.textSecondary,
+                        fontSize: 14,
+                      ),
                       filled: true,
                       fillColor: colors.background,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                         borderSide: BorderSide.none,
@@ -262,7 +285,9 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(14),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
+        ),
         decoration: BoxDecoration(
           color: isBot ? colors.background : colors.primary,
           borderRadius: BorderRadius.only(
@@ -276,7 +301,7 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
               color: Colors.black.withOpacity(0.04),
               blurRadius: 6,
               offset: const Offset(0, 2),
-            )
+            ),
           ],
         ),
         child: Text(
@@ -307,12 +332,19 @@ class _QueueBotAssistantSheetState extends State<QueueBotAssistantSheet> {
             SizedBox(
               width: 14,
               height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: colors.primary,
+              ),
             ),
             const SizedBox(width: 10),
             Text(
               'QueueBot is thinking...',
-              style: TextStyle(fontSize: 12, color: colors.textSecondary, fontStyle: FontStyle.italic),
+              style: TextStyle(
+                fontSize: 12,
+                color: colors.textSecondary,
+                fontStyle: FontStyle.italic,
+              ),
             ),
           ],
         ),

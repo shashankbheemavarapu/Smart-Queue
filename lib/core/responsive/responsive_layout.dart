@@ -69,8 +69,8 @@ class ResponsiveGrid extends StatelessWidget {
     this.padding,
     this.shrinkWrap = true,
     this.physics = const NeverScrollableScrollPhysics(),
-  })  : itemBuilder = null,
-        itemCount = null;
+  }) : itemBuilder = null,
+       itemCount = null;
 
   const ResponsiveGrid.builder({
     super.key,
@@ -149,9 +149,7 @@ Future<T?> showAdaptiveSheet<T>({
           maxWidth: maxWidth,
           maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
         ),
-        child: SingleChildScrollView(
-          child: builder(dialogContext),
-        ),
+        child: SingleChildScrollView(child: builder(dialogContext)),
       ),
     ),
   );
@@ -197,7 +195,9 @@ class _ResponsiveHoverCardState extends State<ResponsiveHoverCard> {
           boxShadow: enableHover && _isHovered
               ? [
                   BoxShadow(
-                    color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.primary.withValues(alpha: 0.14),
                     blurRadius: 20,
                     offset: const Offset(0, 8),
                   ),
@@ -205,10 +205,7 @@ class _ResponsiveHoverCardState extends State<ResponsiveHoverCard> {
               : null,
         ),
         child: widget.onTap != null
-            ? GestureDetector(
-                onTap: widget.onTap,
-                child: widget.child,
-              )
+            ? GestureDetector(onTap: widget.onTap, child: widget.child)
             : widget.child,
       ),
     );
@@ -220,11 +217,7 @@ class DesktopScrollbar extends StatelessWidget {
   final Widget child;
   final ScrollController? controller;
 
-  const DesktopScrollbar({
-    super.key,
-    required this.child,
-    this.controller,
-  });
+  const DesktopScrollbar({super.key, required this.child, this.controller});
 
   @override
   Widget build(BuildContext context) {

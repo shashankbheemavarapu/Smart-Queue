@@ -19,13 +19,16 @@ class _BmsFilterBarState extends State<BmsFilterBar> {
     'Price Range',
     'Preferred Time',
     'Special Formats',
-    'Sort By'
+    'Sort By',
   ];
 
   @override
   void initState() {
     super.initState();
-    _dates = List.generate(14, (index) => DateTime.now().add(Duration(days: index)));
+    _dates = List.generate(
+      14,
+      (index) => DateTime.now().add(Duration(days: index)),
+    );
   }
 
   @override
@@ -47,11 +50,18 @@ class _BmsFilterBarState extends State<BmsFilterBar> {
               itemCount: _dates.length,
               itemBuilder: (context, index) {
                 final date = _dates[index];
-                final isSelected = date.day == _selectedDate.day && date.month == _selectedDate.month && date.year == _selectedDate.year;
-                
-                final dayName = DateFormat('E').format(date).toUpperCase(); // e.g. THU
+                final isSelected =
+                    date.day == _selectedDate.day &&
+                    date.month == _selectedDate.month &&
+                    date.year == _selectedDate.year;
+
+                final dayName = DateFormat(
+                  'E',
+                ).format(date).toUpperCase(); // e.g. THU
                 final dayNumber = DateFormat('dd').format(date); // e.g. 30
-                final monthName = DateFormat('MMM').format(date).toUpperCase(); // e.g. JUL
+                final monthName = DateFormat(
+                  'MMM',
+                ).format(date).toUpperCase(); // e.g. JUL
 
                 return GestureDetector(
                   onTap: () {
@@ -73,7 +83,9 @@ class _BmsFilterBarState extends State<BmsFilterBar> {
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w500,
-                            color: isSelected ? Colors.white : Colors.grey.shade600,
+                            color: isSelected
+                                ? Colors.white
+                                : Colors.grey.shade600,
                           ),
                         ),
                         Text(
@@ -89,7 +101,9 @@ class _BmsFilterBarState extends State<BmsFilterBar> {
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w500,
-                            color: isSelected ? Colors.white : Colors.grey.shade600,
+                            color: isSelected
+                                ? Colors.white
+                                : Colors.grey.shade600,
                           ),
                         ),
                       ],
@@ -99,7 +113,7 @@ class _BmsFilterBarState extends State<BmsFilterBar> {
               },
             ),
           ),
-          
+
           // Filters Row
           Container(
             height: 50,
@@ -123,10 +137,17 @@ class _BmsFilterBarState extends State<BmsFilterBar> {
                     children: [
                       Text(
                         _filters[index],
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade800,
+                        ),
                       ),
                       const SizedBox(width: 4),
-                      Icon(Icons.keyboard_arrow_down, size: 16, color: Colors.grey.shade600),
+                      Icon(
+                        Icons.keyboard_arrow_down,
+                        size: 16,
+                        color: Colors.grey.shade600,
+                      ),
                     ],
                   ),
                 );

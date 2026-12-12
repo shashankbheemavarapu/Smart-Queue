@@ -10,6 +10,7 @@ import 'package:smart_queue/theme/app_colors.dart';
 import 'package:smart_queue/theme/theme_provider.dart';
 import 'package:smart_queue/widgets/glass_card.dart';
 import 'package:smart_queue/screens/dashboard/dashboard_view.dart';
+import 'package:smart_queue/screens/services/bus_pass_screen.dart';
 import 'package:smart_queue/screens/services/services_screen.dart';
 import 'package:smart_queue/screens/tracking/live_queue_tracking_screen.dart';
 import 'package:smart_queue/screens/dashboard/analytics_dashboard.dart';
@@ -26,27 +27,78 @@ class HomeDashboard extends StatefulWidget {
 class _HomeDashboardState extends State<HomeDashboard> {
   int _currentIndex = 0;
   StreamSubscription<NotificationPayload>? _notifSub;
+  StreamSubscription<NotificationTapEvent>? _tapSub;
 
   @override
   void initState() {
     super.initState();
     if (Firebase.apps.isNotEmpty) {
-      NotificationService.instance.initialize();
+      NotificationService.instance.initialize().then((_) {
+        if (!mounted) return;
+        final pending = NotificationService.instance.takePendingTap();
+        if (pending != null) {
+          _handleNotificationTap(pending);
+        }
+      });
       _notifSub = NotificationService.instance.messages.listen((payload) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('${payload.title}: ${payload.body}'),
             duration: const Duration(seconds: 4),
+            action: SnackBarAction(
+              label: 'View',
+              onPressed: () {
+                _handleNotificationTap(
+                  NotificationTapEvent(
+                    kind: payload.kind,
+                    placeId: payload.placeId,
+                    tokenId: payload.tokenId,
+                  ),
+                );
+              },
+            ),
           ),
         );
       });
+      _tapSub = NotificationService.instance.onTap.listen((event) {
+        if (!mounted) return;
+        _handleNotificationTap(event);
+      });
+    }
+  }
+
+  void _handleNotificationTap(NotificationTapEvent event) {
+    if (!mounted) return;
+    final kind = event.kind.toLowerCase();
+    if (kind == 'bus_pass_renewal') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const BusPassScreen()),
+      );
+      return;
+    }
+    if (kind.contains('appointment')) {
+      setState(() => _currentIndex = 4);
+      return;
+    }
+    // Queue / token notifications navigate to Live Queue Tracking.
+    setState(() => _currentIndex = 2);
+    final placeId = event.placeId;
+    if (placeId != null && placeId.isNotEmpty) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LiveQueueTrackingScreen(placeId: placeId),
+        ),
+      );
     }
   }
 
   @override
   void dispose() {
     _notifSub?.cancel();
+    _tapSub?.cancel();
     super.dispose();
   }
 
@@ -71,7 +123,10 @@ class _HomeDashboardState extends State<HomeDashboard> {
         bottomNavigationBar: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           child: GlassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 10.0,
+              vertical: 8.0,
+            ),
             child: SafeArea(
               bottom: false,
               child: FittedBox(
@@ -80,7 +135,11 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
                     _buildNavItem(0, FontAwesomeIcons.house, 'Home'),
-                    _buildNavItem(1, FontAwesomeIcons.magnifyingGlass, 'Services'),
+                    _buildNavItem(
+                      1,
+                      FontAwesomeIcons.magnifyingGlass,
+                      'Services',
+                    ),
                     _buildNavItem(2, FontAwesomeIcons.squarePlus, 'Book'),
                     _buildNavItem(3, FontAwesomeIcons.chartSimple, 'Analytics'),
                     _buildNavItem(4, FontAwesomeIcons.user, 'Profile'),
@@ -110,7 +169,10 @@ class _HomeDashboardState extends State<HomeDashboard> {
             onPressed: _showAIAssistant,
             backgroundColor: Colors.transparent,
             elevation: 0,
-            child: const FaIcon(FontAwesomeIcons.wandMagicSparkles, color: Colors.white),
+            child: const FaIcon(
+              FontAwesomeIcons.wandMagicSparkles,
+              color: Colors.white,
+            ),
           ),
         ),
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
@@ -207,7 +269,9 @@ class _HomeDashboardState extends State<HomeDashboard> {
                         setState(() => _currentIndex = index);
                       },
                       selectedIconTheme: IconThemeData(color: colors.primary),
-                      unselectedIconTheme: IconThemeData(color: colors.textSecondary),
+                      unselectedIconTheme: IconThemeData(
+                        color: colors.textSecondary,
+                      ),
                       selectedLabelTextStyle: TextStyle(
                         color: colors.primary,
                         fontWeight: FontWeight.w700,
@@ -223,7 +287,10 @@ class _HomeDashboardState extends State<HomeDashboard> {
                           label: Text('Home'),
                         ),
                         NavigationRailDestination(
-                          icon: FaIcon(FontAwesomeIcons.magnifyingGlass, size: 18),
+                          icon: FaIcon(
+                            FontAwesomeIcons.magnifyingGlass,
+                            size: 18,
+                          ),
                           label: Text('Services'),
                         ),
                         NavigationRailDestination(
@@ -266,7 +333,9 @@ class _HomeDashboardState extends State<HomeDashboard> {
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: colors.primary,
                                   foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(14),
                                   ),
@@ -286,7 +355,8 @@ class _HomeDashboardState extends State<HomeDashboard> {
                     const SizedBox(height: 8),
                     Consumer<ThemeProvider>(
                       builder: (context, themeProvider, _) {
-                        final isDark = themeProvider.themeMode == ThemeMode.dark;
+                        final isDark =
+                            themeProvider.themeMode == ThemeMode.dark;
                         if (!isDesktop) {
                           return IconButton(
                             tooltip: isDark ? 'Light Mode' : 'Dark Mode',
@@ -294,7 +364,9 @@ class _HomeDashboardState extends State<HomeDashboard> {
                               isDark ? ThemeMode.light : ThemeMode.dark,
                             ),
                             icon: Icon(
-                              isDark ? FontAwesomeIcons.sun : FontAwesomeIcons.moon,
+                              isDark
+                                  ? FontAwesomeIcons.sun
+                                  : FontAwesomeIcons.moon,
                               color: colors.textSecondary,
                               size: 18,
                             ),
@@ -313,7 +385,9 @@ class _HomeDashboardState extends State<HomeDashboard> {
                             child: Row(
                               children: [
                                 Icon(
-                                  isDark ? FontAwesomeIcons.sun : FontAwesomeIcons.moon,
+                                  isDark
+                                      ? FontAwesomeIcons.sun
+                                      : FontAwesomeIcons.moon,
                                   size: 16,
                                   color: colors.textSecondary,
                                 ),
@@ -357,7 +431,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
 
   Widget _buildNavItem(int index, IconData icon, String label) {
     final bool isActive = _currentIndex == index;
-    
+
     return GestureDetector(
       onTap: () {
         setState(() {

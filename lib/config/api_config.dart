@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 class ApiConfig {
   static const String defaultOverpassUrl =
-      'https://overpass-api.de/api/interpreter';
+      'https://overpass.openstreetmap.fr/api/interpreter';
 
   /// Primary Overpass endpoint, overrideable via:
   /// `--dart-define=OVERPASS_URL=https://overpass.private.coffee/api/interpreter`
@@ -11,12 +11,18 @@ class ApiConfig {
     defaultValue: defaultOverpassUrl,
   );
 
+  // Verified CORS-enabled Overpass mirrors ordered by live reliability.
   static const List<String> _webOverpassMirrors = [
+    'https://overpass.openstreetmap.fr/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass.private.coffee/api/interpreter',
   ];
 
   static const List<String> _nativeOverpassMirrors = [
     'https://overpass.openstreetmap.fr/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass.private.coffee/api/interpreter',
   ];
 
@@ -25,7 +31,9 @@ class ApiConfig {
   static List<String> get overpassEndpoints {
     final endpoints = <String>[];
     final primary = overpassUrl.trim();
-    if (primary.isNotEmpty) {
+    final hasCustomPrimary =
+        primary.isNotEmpty && primary != defaultOverpassUrl;
+    if (hasCustomPrimary) {
       endpoints.add(primary);
     }
     final mirrors = kIsWeb ? _webOverpassMirrors : _nativeOverpassMirrors;
@@ -46,6 +54,7 @@ class ApiConfig {
   /// Optional deployed Cloud Function HTTPS endpoint for QueueBot AI.
   /// Provide at build/run time via:
   /// `--dart-define=QUEUEBOT_FUNCTION_URL=https://<region>-smart-queue-64d5f.cloudfunctions.net/queueBot`
-  static const String queueBotFunctionUrl =
-      String.fromEnvironment('QUEUEBOT_FUNCTION_URL');
+  static const String queueBotFunctionUrl = String.fromEnvironment(
+    'QUEUEBOT_FUNCTION_URL',
+  );
 }

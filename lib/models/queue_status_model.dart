@@ -21,7 +21,8 @@ class QueueStatusModel {
       currentToken: json['currentToken'] ?? '000',
       waitingCount: json['waitingCount'] ?? 0,
       estimatedWaitingTime: json['estimatedWaitingTime'] ?? 0,
-      lastUpdated: (json['lastUpdated'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      lastUpdated:
+          (json['lastUpdated'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
 

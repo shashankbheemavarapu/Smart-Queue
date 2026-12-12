@@ -21,15 +21,22 @@ class QueueConfirmationScreen extends StatelessWidget {
             SizedBox(height: 16),
             Text(
               'Booking Confirmed!',
-              style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             SizedBox(height: 40),
-            
+
             // Ticket Card
             Expanded(
               child: Container(
                 width: double.infinity,
-                margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                margin: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 20,
+                ),
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
                   color: Colors.white,
@@ -37,22 +44,30 @@ class QueueConfirmationScreen extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    Text('Your Token Number', style: TextStyle(color: Colors.grey[600], fontSize: 16)),
+                    Text(
+                      'Your Token Number',
+                      style: TextStyle(color: Colors.grey[600], fontSize: 16),
+                    ),
                     SizedBox(height: 8),
                     Text(
                       appointment.tokenNumber,
-                      style: TextStyle(color: context.colors.primary, fontSize: 48, fontWeight: FontWeight.w900, letterSpacing: 2),
+                      style: TextStyle(
+                        color: context.colors.primary,
+                        fontSize: 48,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 2,
+                      ),
                     ),
                     const Divider(height: 40),
-                    
+
                     _buildRow('Place', appointment.placeName),
                     SizedBox(height: 16),
                     _buildRow('Patient', appointment.patientName),
                     SizedBox(height: 16),
                     _buildRow('Time', appointment.appointmentTime),
-                    
+
                     const Spacer(),
-                    
+
                     // QR Code
                     Center(
                       child: QrImageView(
@@ -63,7 +78,10 @@ class QueueConfirmationScreen extends StatelessWidget {
                       ),
                     ),
                     SizedBox(height: 16),
-                    Text('Scan at the reception', style: TextStyle(color: Colors.grey[500])),
+                    Text(
+                      'Scan at the reception',
+                      style: TextStyle(color: Colors.grey[500]),
+                    ),
                   ],
                 ),
               ),
@@ -84,12 +102,21 @@ class QueueConfirmationScreen extends StatelessWidget {
                   },
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Colors.white, width: 2),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                   ),
-                  child: Text('Back to Home', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                  child: Text(
+                    'Back to Home',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
-            )
+            ),
           ],
         ),
       ),
@@ -100,8 +127,16 @@ class QueueConfirmationScreen extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 80, child: Text(label, style: TextStyle(color: Colors.grey))),
-        Expanded(child: Text(value, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+        SizedBox(
+          width: 80,
+          child: Text(label, style: TextStyle(color: Colors.grey)),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+        ),
       ],
     );
   }

@@ -25,17 +25,16 @@ class AppTheme {
       end: Alignment.bottomRight,
     ),
     glassGradient: const LinearGradient(
-      colors: [
-        Color(0x99FFFFFF),
-        Color(0x33FFFFFF),
-      ],
+      colors: [Color(0x99FFFFFF), Color(0x33FFFFFF)],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
   );
 
   static final _darkColors = AppThemeColors(
-    primary: const Color(0xFF0A84FF), // Keep primary mostly the same or slightly adjusted
+    primary: const Color(
+      0xFF0A84FF,
+    ), // Keep primary mostly the same or slightly adjusted
     secondary: const Color(0xFF00D1FF),
     neonBlue: const Color(0xFF00F0FF), // Cyan neon highlight
     iceBlue: const Color(0xFF1E293B), // Darker ice blue for dark mode
@@ -86,14 +85,8 @@ class AppTheme {
           fontWeight: FontWeight.w600,
           color: _lightColors.textPrimary,
         ),
-        bodyLarge: TextStyle(
-          fontSize: 16,
-          color: _lightColors.textPrimary,
-        ),
-        bodyMedium: TextStyle(
-          fontSize: 14,
-          color: _lightColors.textSecondary,
-        ),
+        bodyLarge: TextStyle(fontSize: 16, color: _lightColors.textPrimary),
+        bodyMedium: TextStyle(fontSize: 14, color: _lightColors.textSecondary),
       ),
       colorScheme: ColorScheme.light(
         primary: _lightColors.primary,
@@ -119,21 +112,15 @@ class AppTheme {
         iconTheme: IconThemeData(color: _lightColors.textPrimary),
       ),
       cardTheme: CardThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         elevation: 0,
         color: _lightColors.cardBackground,
       ),
       dialogTheme: DialogThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         backgroundColor: _lightColors.cardBackground,
       ),
-      extensions: <ThemeExtension<AppThemeColors>>[
-        _lightColors,
-      ],
+      extensions: <ThemeExtension<AppThemeColors>>[_lightColors],
     );
   }
 
@@ -142,31 +129,29 @@ class AppTheme {
       brightness: Brightness.dark,
       primaryColor: _darkColors.primary,
       scaffoldBackgroundColor: _darkColors.background,
-      textTheme: GoogleFonts.interTextTheme(ThemeData.dark().textTheme).copyWith(
-        displayLarge: GoogleFonts.outfit(
-          fontSize: 32,
-          fontWeight: FontWeight.bold,
-          color: _darkColors.textPrimary,
-        ),
-        displayMedium: GoogleFonts.outfit(
-          fontSize: 28,
-          fontWeight: FontWeight.bold,
-          color: _darkColors.textPrimary,
-        ),
-        titleLarge: GoogleFonts.outfit(
-          fontSize: 22,
-          fontWeight: FontWeight.w600,
-          color: _darkColors.textPrimary,
-        ),
-        bodyLarge: TextStyle(
-          fontSize: 16,
-          color: _darkColors.textPrimary,
-        ),
-        bodyMedium: TextStyle(
-          fontSize: 14,
-          color: _darkColors.textSecondary,
-        ),
-      ),
+      textTheme: GoogleFonts.interTextTheme(ThemeData.dark().textTheme)
+          .copyWith(
+            displayLarge: GoogleFonts.outfit(
+              fontSize: 32,
+              fontWeight: FontWeight.bold,
+              color: _darkColors.textPrimary,
+            ),
+            displayMedium: GoogleFonts.outfit(
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+              color: _darkColors.textPrimary,
+            ),
+            titleLarge: GoogleFonts.outfit(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: _darkColors.textPrimary,
+            ),
+            bodyLarge: TextStyle(fontSize: 16, color: _darkColors.textPrimary),
+            bodyMedium: TextStyle(
+              fontSize: 14,
+              color: _darkColors.textSecondary,
+            ),
+          ),
       colorScheme: ColorScheme.dark(
         primary: _darkColors.primary,
         secondary: _darkColors.secondary,
@@ -191,21 +176,15 @@ class AppTheme {
         iconTheme: IconThemeData(color: _darkColors.textPrimary),
       ),
       cardTheme: CardThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         elevation: 0,
         color: _darkColors.cardBackground,
       ),
       dialogTheme: DialogThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         backgroundColor: _darkColors.cardBackground,
       ),
-      extensions: <ThemeExtension<AppThemeColors>>[
-        _darkColors,
-      ],
+      extensions: <ThemeExtension<AppThemeColors>>[_darkColors],
     );
   }
 }

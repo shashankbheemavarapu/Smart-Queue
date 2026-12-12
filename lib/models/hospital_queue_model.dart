@@ -17,7 +17,10 @@ class HospitalQueueModel {
     required this.updatedAt,
   });
 
-  factory HospitalQueueModel.fromJson(Map<String, dynamic> json, String documentId) {
+  factory HospitalQueueModel.fromJson(
+    Map<String, dynamic> json,
+    String documentId,
+  ) {
     return HospitalQueueModel(
       queueId: documentId,
       hospitalId: json['hospitalId'] ?? '',

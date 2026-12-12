@@ -32,6 +32,12 @@ async function sendUserNotification(userId, title, body, data = {}) {
   await admin.messaging().sendEachForMulticast({
     tokens,
     notification: { title, body },
+    android: {
+      priority: "high",
+      notification: {
+        channelId: "smartqueue_high_importance",
+      },
+    },
     data: Object.fromEntries(
       Object.entries(data).map(([k, v]) => [k, String(v)])
     ),
@@ -138,7 +144,11 @@ exports.onTokenCreatedNotify = onDocumentCreated(
       data.userId,
       "Queue Token Confirmed",
       `Token ${data.tokenNumber} issued for ${data.placeName}. Est. wait: ${data.estimatedWaitMinutes || 5} mins.`,
-      { kind: "booking_confirmed", tokenId: event.params.tokenId }
+      {
+        kind: "booking_confirmed",
+        tokenId: event.params.tokenId,
+        placeId: data.placeId || "",
+      }
     );
   }
 );
@@ -155,14 +165,22 @@ exports.onTokenUpdatedNotify = onDocumentUpdated(
         after.userId,
         "Your Token is Called!",
         `Proceed to counter for ${after.tokenNumber} at ${after.placeName}.`,
-        { kind: "token_called", tokenId: event.params.tokenId }
+        {
+          kind: "token_called",
+          tokenId: event.params.tokenId,
+          placeId: after.placeId || "",
+        }
       );
     } else if (after.status === "cancelled") {
       await sendUserNotification(
         after.userId,
         "Token Cancelled",
         `Token ${after.tokenNumber} at ${after.placeName} has been cancelled.`,
-        { kind: "token_cancelled", tokenId: event.params.tokenId }
+        {
+          kind: "token_cancelled",
+          tokenId: event.params.tokenId,
+          placeId: after.placeId || "",
+        }
       );
     }
   }
@@ -193,7 +211,11 @@ exports.onQueueAdvanceNotify = onDocumentUpdated(
           t.userId,
           "Turn Approaching!",
           `Only ${ahead + 1} spot(s) left before ${t.tokenNumber} at ${after.placeName}.`,
-          { kind: "turn_approaching", tokenId: doc.id }
+          {
+            kind: "turn_approaching",
+            tokenId: doc.id,
+            placeId: event.params.placeId,
+          }
         );
       }
     }

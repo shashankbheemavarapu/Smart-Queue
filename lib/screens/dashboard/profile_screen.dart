@@ -1057,11 +1057,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             itemCount: services.length,
                             itemBuilder: (context, index) {
                               final item = services[index];
-                              final cat = (item['category'] ?? 'Service').toString();
+                              final cat = (item['category'] ?? 'Service')
+                                  .toString();
                               final place = NearbyPlace(
-                                placeId: (item['placeId'] ?? item['docId'] ?? 'saved_$index').toString(),
+                                placeId:
+                                    (item['placeId'] ??
+                                            item['docId'] ??
+                                            'saved_$index')
+                                        .toString(),
                                 name: (item['title'] ?? 'Place').toString(),
-                                address: (item['subtitle'] ?? 'Location').toString(),
+                                address: (item['subtitle'] ?? 'Location')
+                                    .toString(),
                                 latitude: 0,
                                 longitude: 0,
                                 rating: 0,
@@ -1082,30 +1088,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       this.context,
                                       MaterialPageRoute(
                                         builder: (_) =>
-                                            cat.toLowerCase().contains('hospital')
-                                                ? HospitalDetailsScreen(place: place)
-                                                : PlaceDetailsScreen(place: place),
+                                            cat.toLowerCase().contains(
+                                              'hospital',
+                                            )
+                                            ? HospitalDetailsScreen(
+                                                place: place,
+                                              )
+                                            : PlaceDetailsScreen(place: place),
                                       ),
                                     );
                                   },
                                   leading: ClipRRect(
                                     borderRadius: BorderRadius.circular(8),
-                                    child: (item['image_url'] != null &&
-                                            item['image_url'].toString().isNotEmpty)
+                                    child:
+                                        (item['image_url'] != null &&
+                                            item['image_url']
+                                                .toString()
+                                                .isNotEmpty)
                                         ? Image.network(
                                             item['image_url'].toString(),
                                             width: 48,
                                             height: 48,
                                             fit: BoxFit.cover,
-                                            errorBuilder: (_, _, _) => Container(
-                                              width: 48,
-                                              height: 48,
-                                              color: context.colors.iceBlue,
-                                              child: Icon(
-                                                Icons.location_city_rounded,
-                                                color: context.colors.primary,
-                                              ),
-                                            ),
+                                            errorBuilder: (_, _, _) =>
+                                                Container(
+                                                  width: 48,
+                                                  height: 48,
+                                                  color: context.colors.iceBlue,
+                                                  child: Icon(
+                                                    Icons.location_city_rounded,
+                                                    color:
+                                                        context.colors.primary,
+                                                  ),
+                                                ),
                                           )
                                         : Container(
                                             width: 48,
@@ -1123,7 +1138,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),
-                                  subtitle: Text(item['subtitle'] ?? 'Location'),
+                                  subtitle: Text(
+                                    item['subtitle'] ?? 'Location',
+                                  ),
                                   trailing: IconButton(
                                     tooltip: 'Remove bookmark',
                                     icon: const Icon(
@@ -1132,16 +1149,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ),
                                     onPressed: () async {
                                       try {
-                                        final docId = (item['docId'] ?? item['placeId']).toString();
-                                        await ApiService.removeSavedPlaceById(docId);
-                                        services = await ApiService.getSavedServices();
+                                        final docId =
+                                            (item['docId'] ?? item['placeId'])
+                                                .toString();
+                                        await ApiService.removeSavedPlaceById(
+                                          docId,
+                                        );
+                                        services =
+                                            await ApiService.getSavedServices();
                                         if (!mounted) return;
                                         setSheetState(() {});
                                         _fetchProfile();
                                       } catch (e) {
                                         if (!mounted) return;
-                                        ScaffoldMessenger.of(this.context).showSnackBar(
-                                          SnackBar(content: Text('Failed to remove: $e')),
+                                        ScaffoldMessenger.of(
+                                          this.context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Failed to remove: $e',
+                                            ),
+                                          ),
                                         );
                                       }
                                     },

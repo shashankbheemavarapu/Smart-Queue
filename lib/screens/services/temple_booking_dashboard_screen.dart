@@ -15,28 +15,65 @@ class TempleBookingDashboardScreen extends StatefulWidget {
   const TempleBookingDashboardScreen({super.key});
 
   @override
-  State<TempleBookingDashboardScreen> createState() => _TempleBookingDashboardScreenState();
+  State<TempleBookingDashboardScreen> createState() =>
+      _TempleBookingDashboardScreenState();
 }
 
-class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScreen> {
+class _TempleBookingDashboardScreenState
+    extends State<TempleBookingDashboardScreen> {
   final PageController _carouselController = PageController();
+  final TextEditingController _searchController = TextEditingController();
   Timer? _carouselTimer;
   int _carouselCurrentPage = 0;
 
   bool _isLoading = true;
+  bool _isRefreshingLive = false;
+  bool _isFromCache = false;
+  DateTime? _cachedAt;
   bool _hasError = false;
   bool _locationDisabled = false;
   String? _errorMessage;
 
+  String _searchQuery = '';
+  String _activeFilter = 'Nearest';
+
   final OsmPlacesService _placesService = OsmPlacesService();
-  List<TempleBookingMock> _temples = List<TempleBookingMock>.from(mockTemples);
-  List<TempleBookingMock> get _featuredTemples => _temples.take(5).toList();
+  List<TempleBookingMock> _allTemples = [];
   bool _usingDemoFallback = false;
+
+  List<TempleBookingMock> get _filteredTemples {
+    Iterable<TempleBookingMock> items = _allTemples;
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      items = items.where(
+        (t) =>
+            t.name.toLowerCase().contains(q) ||
+            t.location.toLowerCase().contains(q),
+      );
+    }
+    if (_activeFilter == 'Verified Hours') {
+      items = items.where((t) => !t.hasVerifiedHours || t.status == 'OPEN NOW');
+    }
+    final list = items.toList();
+    list.sort((a, b) {
+      if (_activeFilter == 'Verified Hours') {
+        final av = a.hasVerifiedHours ? 1 : 0;
+        final bv = b.hasVerifiedHours ? 1 : 0;
+        if (bv != av) return bv.compareTo(av);
+      }
+      return (a.distanceKm ?? 9999.0).compareTo(b.distanceKm ?? 9999.0);
+    });
+    return list;
+  }
+
+  List<TempleBookingMock> get _featuredTemples => _filteredTemples.isNotEmpty
+      ? _filteredTemples.take(5).toList()
+      : _allTemples.take(5).toList();
 
   @override
   void initState() {
     super.initState();
-    _startSimulatedLoading();
+    _loadNearbyTemples();
     _startCarouselTimer();
   }
 
@@ -45,79 +82,83 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
     _placesService.dispose();
     _carouselTimer?.cancel();
     _carouselController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _startSimulatedLoading() async {
-    setState(() {
-      _isLoading = true;
-      _hasError = false;
-      _locationDisabled = false;
-      _usingDemoFallback = false;
-    });
+  Future<void> _loadNearbyTemples({bool forceRefresh = false}) async {
+    final fallbackPos = OsmPlacesService.defaultFallbackPosition();
+    bool renderedCache = _allTemples.isNotEmpty && !_usingDemoFallback;
+
+    if (!forceRefresh && !renderedCache) {
+      final earlySnap = await _placesService.peekCachedNearby(
+        position: fallbackPos,
+        categoryType: 'Temple',
+        radiusInMeters: 12000,
+      );
+      if (mounted && earlySnap != null && earlySnap.places.isNotEmpty) {
+        renderedCache = true;
+        setState(() {
+          _allTemples = earlySnap.places
+              .map(TempleBookingMock.fromNearbyPlace)
+              .toList();
+          _isLoading = false;
+          _isFromCache = true;
+          _isRefreshingLive = !earlySnap.isFresh;
+          _cachedAt = earlySnap.cachedAt;
+          _hasError = false;
+          _locationDisabled = false;
+          _usingDemoFallback = false;
+        });
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        if (!renderedCache) {
+          _isLoading = true;
+        } else {
+          _isRefreshingLive = true;
+        }
+        _hasError = false;
+        _locationDisabled = false;
+        _errorMessage = null;
+      });
+    }
+
     try {
-      final pos = await _placesService.getCurrentOrFallbackPosition();
+      final pos = await _placesService.getCurrentOrFallbackPosition(
+        forceRefresh: forceRefresh,
+      );
       final places = await _placesService.getNearbyPlaces(
         position: pos,
         categoryType: 'Temple',
-        radiusInMeters: 10000,
+        radiusInMeters: 12000,
+        forceRefresh: forceRefresh,
       );
       if (!mounted) return;
-      if (places.isNotEmpty) {
-        final mapped = places.take(12).toList().asMap().entries.map((entry) {
-          final i = entry.key;
-          final p = entry.value;
-          final base = mockTemples[i % mockTemples.length];
-          return TempleBookingMock(
-            id: p.placeId,
-            name: p.name,
-            location: p.address,
-            imageUrl: base.imageUrl,
-            status: p.openNow ? 'OPEN NOW' : 'LIMITED SLOTS',
-            queueStatus: p.openNow ? 'Low Crowd' : 'Moderate Crowd',
-            waitTime: '${p.avgWaitMinutes}m',
-            crowdLevel: base.crowdLevel,
-            bestTime: base.bestTime,
-            bestDay: base.bestDay,
-            slotsLeft: base.slotsLeft,
-            nextSlot: base.nextSlot,
-            bookingType: base.bookingType,
-            rating: p.rating,
-            openingTime: base.openingTime,
-            suprabhathamTime: base.suprabhathamTime,
-            closingTime: base.closingTime,
-            freeDarshanWait: base.freeDarshanWait,
-            specialEntryWait: base.specialEntryWait,
-            specialEntryPrice: base.specialEntryPrice,
-            vipDarshanWait: base.vipDarshanWait,
-            vipDarshanPrice: base.vipDarshanPrice,
-            sevaAvailable: base.sevaAvailable,
-            forecastMorning: base.forecastMorning,
-            forecastAfternoon: base.forecastAfternoon,
-            forecastEvening: base.forecastEvening,
-            forecastNight: base.forecastNight,
-            facilities: base.facilities,
-          );
-        }).toList();
-        setState(() {
-          _temples = mapped;
-          _isLoading = false;
-        });
-        return;
-      }
+      final mapped = places.map(TempleBookingMock.fromNearbyPlace).toList();
       setState(() {
-        _hasError = true;
-        _errorMessage = 'No temples were returned nearby for this search area.';
+        _allTemples = mapped;
         _isLoading = false;
+        _isRefreshingLive = false;
+        _isFromCache = _placesService.lastResultFromCache;
+        _cachedAt = _placesService.lastCachedAt;
+        _usingDemoFallback = false;
+        _hasError = false;
+        _errorMessage = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _hasError = true;
-        _errorMessage = e is OsmPlacesException
-            ? e.message
-            : 'Unable to load temple queue information. Please check your connection.';
         _isLoading = false;
+        _isRefreshingLive = false;
+        if (!renderedCache) {
+          _hasError = true;
+          _errorMessage = e is OsmPlacesException
+              ? e.message
+              : 'Unable to load nearby temples. Please check your internet connection and tap Retry.';
+        }
       });
     }
   }
@@ -126,32 +167,24 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
     setState(() {
       _hasError = false;
       _locationDisabled = false;
+      _isFromCache = false;
       _usingDemoFallback = true;
-      _temples = List<TempleBookingMock>.from(mockTemples);
+      _allTemples = List<TempleBookingMock>.from(mockTemples);
       _isLoading = false;
     });
   }
 
   void _startCarouselTimer() {
+    _carouselTimer?.cancel();
     _carouselTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
-      if (_carouselController.hasClients) {
-        _carouselCurrentPage = (_carouselCurrentPage + 1) % _featuredTemples.length;
+      final count = _featuredTemples.length;
+      if (count > 1 && _carouselController.hasClients) {
+        _carouselCurrentPage = (_carouselCurrentPage + 1) % count;
         _carouselController.animateToPage(
           _carouselCurrentPage,
           duration: const Duration(milliseconds: 600),
           curve: Curves.easeInOutCubic,
         );
-      }
-    });
-  }
-
-  void _triggerError(String type) {
-    setState(() {
-      _isLoading = false;
-      if (type == 'network') {
-        _hasError = true;
-      } else {
-        _locationDisabled = true;
       }
     });
   }
@@ -169,7 +202,7 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          'Darshan Queue & Pilgrim Booking',
+          'Darshan Queue & Temples',
           style: GoogleFonts.poppins(
             color: context.colors.textPrimary,
             fontWeight: FontWeight.bold,
@@ -178,23 +211,14 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
         ),
         actions: [
           IconButton(
+            tooltip: 'Refresh live temples',
             icon: const Icon(Icons.refresh, color: Color(0xFFEA580C)),
-            onPressed: _startSimulatedLoading,
-          ),
-          PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert, color: context.colors.textPrimary),
-            onSelected: _triggerError,
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: 'network', child: Text('Simulate Network Error')),
-              const PopupMenuItem(value: 'location', child: Text('Simulate Location Disabled')),
-            ],
+            onPressed: () => _loadNearbyTemples(forceRefresh: true),
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async {
-          _startSimulatedLoading();
-        },
+        onRefresh: () => _loadNearbyTemples(forceRefresh: true),
         color: const Color(0xFFEA580C),
         child: _buildBody(),
       ),
@@ -215,6 +239,8 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
       return _buildErrorState('Enable location access to find nearby temples.');
     }
 
+    final visibleTemples = _filteredTemples;
+
     return DesktopScrollbar(
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -225,12 +251,31 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_featuredTemples.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: _buildFeaturedCarousel(),
+                ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: _buildFeaturedCarousel(),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: _buildSearchAndFilterBar(),
               ),
+              if (_isFromCache && _cachedAt != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: _buildCachedBanner(),
+                ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 child: _buildAiRecommendationCard(),
               ),
               Padding(
@@ -241,8 +286,8 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
                     Expanded(
                       child: Text(
                         _usingDemoFallback
-                            ? 'Popular Temples (Demo data)'
-                            : 'Popular Temples Near You',
+                            ? 'Sample Temples (Demo Reference Data)'
+                            : 'Temples Near You (${visibleTemples.length})',
                         style: GoogleFonts.poppins(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -251,37 +296,194 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'See all',
-                      style: GoogleFonts.poppins(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFFEA580C),
+                    if (_searchQuery.isNotEmpty || _activeFilter != 'Nearest')
+                      InkWell(
+                        onTap: () {
+                          _searchController.clear();
+                          setState(() {
+                            _searchQuery = '';
+                            _activeFilter = 'Nearest';
+                          });
+                        },
+                        child: Text(
+                          'Show all',
+                          style: GoogleFonts.poppins(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFEA580C),
+                          ),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: ResponsiveGrid.builder(
-                  maxCrossAxisExtent: context.isMobile ? 220 : 280,
-                  mainAxisExtent: context.isMobile ? 415 : 400,
-                  crossAxisSpacing: 14,
-                  mainAxisSpacing: 14,
-                  itemCount: _temples.length,
-                  itemBuilder: (context, index) {
-                    final temple = _temples[index];
-                    return TempleGridCard(temple: temple)
-                        .animate(delay: (80 * index).ms)
-                        .fade(duration: 400.ms)
-                        .slideY(begin: 0.08, end: 0);
-                  },
+              if (visibleTemples.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 32,
+                  ),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.temple_hindu_outlined,
+                          size: 48,
+                          color: context.colors.textSecondary,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _allTemples.isEmpty
+                              ? 'No temples returned by OpenStreetMap for this radius.'
+                              : 'No temples match "${_searchQuery.trim()}".',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.poppins(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: context.colors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            if (_searchQuery.isNotEmpty ||
+                                _activeFilter != 'Nearest')
+                              OutlinedButton(
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _searchQuery = '';
+                                    _activeFilter = 'Nearest';
+                                  });
+                                },
+                                child: const Text('Clear Filter'),
+                              ),
+                            ElevatedButton(
+                              onPressed: () =>
+                                  _loadNearbyTemples(forceRefresh: true),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFEA580C),
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('Retry Search'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: ResponsiveGrid.builder(
+                    maxCrossAxisExtent: context.isMobile ? 220 : 280,
+                    mainAxisExtent: context.isMobile ? 415 : 400,
+                    crossAxisSpacing: 14,
+                    mainAxisSpacing: 14,
+                    itemCount: visibleTemples.length,
+                    itemBuilder: (context, index) {
+                      final temple = visibleTemples[index];
+                      return TempleGridCard(temple: temple)
+                          .animate(delay: (50 * index).ms)
+                          .fade(duration: 350.ms)
+                          .slideY(begin: 0.06, end: 0);
+                    },
+                  ),
                 ),
-              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildSearchAndFilterBar() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _searchController,
+          textInputAction: TextInputAction.search,
+          onChanged: (val) => setState(() => _searchQuery = val),
+          decoration: InputDecoration(
+            hintText: 'Search temple name or area...',
+            prefixIcon: const Icon(Icons.search, color: Color(0xFFEA580C)),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                  )
+                : null,
+            filled: true,
+            fillColor: context.colors.cardBackground,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 12,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: ['Nearest', 'Verified Hours'].map((chip) {
+            final selected = _activeFilter == chip;
+            return ChoiceChip(
+              label: Text(chip),
+              selected: selected,
+              selectedColor: const Color(0xFFEA580C).withValues(alpha: 0.16),
+              onSelected: (_) => setState(() => _activeFilter = chip),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCachedBanner() {
+    final mins = DateTime.now().difference(_cachedAt!).inMinutes;
+    final age = mins <= 0 ? 'just now' : '${mins}m ago';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEA580C).withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFFEA580C).withValues(alpha: 0.25),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.history, size: 16, color: Color(0xFFEA580C)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _isRefreshingLive
+                  ? 'Showing cached OSM temples ($age) • Refreshing...'
+                  : 'Showing cached OSM temples (updated $age)',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: context.colors.textPrimary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -295,178 +497,310 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
           child: SizedBox(
             height: context.isDesktop ? 280 : 240,
             child: PageView.builder(
-            controller: _carouselController,
-            onPageChanged: (index) {
-              _carouselCurrentPage = index;
-            },
-            itemCount: _featuredTemples.length,
-            itemBuilder: (context, index) {
-              final t = _featuredTemples[index];
-              return GestureDetector(
-                onTap: () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => TempleDetailsScreen(temple: t),
-                )),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(28),
-                    boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 16, offset: const Offset(0, 8)),
-                    ],
+              controller: _carouselController,
+              onPageChanged: (index) {
+                _carouselCurrentPage = index;
+              },
+              itemCount: _featuredTemples.length,
+              itemBuilder: (context, index) {
+                final t = _featuredTemples[index];
+                return GestureDetector(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => TempleDetailsScreen(temple: t),
+                    ),
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(28),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        // Image
-                        t.imageUrl.startsWith('http')
-                            ? CachedNetworkImage(
-                                imageUrl: t.imageUrl,
-                                fit: BoxFit.cover,
-                                errorWidget: (context, url, error) => Container(
-                                  color: context.colors.iceBlue,
-                                  child: Center(
-                                    child: Icon(
-                                      Icons.temple_hindu_rounded,
-                                      size: 48,
-                                      color: context.colors.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                              )
-                            : Image.asset(
-                                t.imageUrl,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) => Container(
-                                  color: context.colors.iceBlue,
-                                  child: Center(
-                                    child: Icon(
-                                      Icons.temple_hindu_rounded,
-                                      size: 48,
-                                      color: context.colors.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                        // Dark overlay
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Colors.black.withOpacity(0.2), Colors.black.withOpacity(0.7)],
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                            ),
-                          ),
-                        ),
-                        // Content overlay
-                        Positioned(
-                          top: 16,
-                          left: 16,
-                          right: 16,
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF22C55E),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text('🟢 OPEN NOW',
-                                    style: GoogleFonts.poppins(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF8B5CF6),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text('👑 VIP AVAILABLE',
-                                    style: GoogleFonts.poppins(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Positioned(
-                          bottom: 16,
-                          left: 18,
-                          right: 18,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(t.name,
-                                  style: GoogleFonts.poppins(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                              Text('Special Darshan Available Today',
-                                  style: GoogleFonts.poppins(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500)),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  const Icon(Icons.location_on, color: Colors.white70, size: 13),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: Text(
-                                      t.location,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  const Icon(Icons.access_time, color: Colors.white70, size: 13),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      'Avg Wait: ${t.waitTime}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Container(
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: Colors.white24,
-                                        borderRadius: BorderRadius.circular(18),
-                                      ),
-                                      child: Center(
-                                        child: Text('View Queue', style: GoogleFonts.poppins(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Container(
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        gradient: const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFEA580C)]),
-                                        borderRadius: BorderRadius.circular(18),
-                                      ),
-                                      child: Center(
-                                        child: Text('Book Darshan', style: GoogleFonts.poppins(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(28),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.12),
+                          blurRadius: 16,
+                          offset: const Offset(0, 8),
                         ),
                       ],
                     ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(28),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Image
+                          t.imageUrl.startsWith('http')
+                              ? CachedNetworkImage(
+                                  imageUrl: t.imageUrl,
+                                  fit: BoxFit.cover,
+                                  errorWidget: (context, url, error) =>
+                                      Container(
+                                        color: context.colors.iceBlue,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.temple_hindu_rounded,
+                                            size: 48,
+                                            color: context.colors.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                )
+                              : t.imageUrl.isNotEmpty
+                              ? Image.asset(
+                                  t.imageUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) =>
+                                      Container(
+                                        color: context.colors.iceBlue,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.temple_hindu_rounded,
+                                            size: 48,
+                                            color: context.colors.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                )
+                              : Container(
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        Color(0xFFEA580C),
+                                        Color(0xFFB45309),
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                                  ),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.temple_hindu_rounded,
+                                      size: 56,
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                                ),
+                          // Dark overlay
+                          Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Colors.black.withOpacity(0.2),
+                                  Colors.black.withOpacity(0.7),
+                                ],
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                              ),
+                            ),
+                          ),
+                          // Content overlay
+                          Positioned(
+                            top: 16,
+                            left: 16,
+                            right: 16,
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: t.status == 'CLOSED'
+                                        ? const Color(0xFFEF4444)
+                                        : (t.status == 'HOURS N/A'
+                                              ? const Color(0xFF475569)
+                                              : const Color(0xFF22C55E)),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    t.status,
+                                    style: GoogleFonts.poppins(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                if (t.isReferenceSchedule)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF8B5CF6),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      'DEMO REFERENCE',
+                                      style: GoogleFonts.poppins(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  )
+                                else if (t.distanceKm != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      '${t.distanceKm!.toStringAsFixed(1)} km away',
+                                      style: GoogleFonts.poppins(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 16,
+                            left: 18,
+                            right: 18,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  t.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.poppins(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(
+                                  t.isReferenceSchedule
+                                      ? 'Reference Schedule (Sample)'
+                                      : (t.hasVerifiedHours
+                                            ? 'Hours: ${t.openingHoursRaw}'
+                                            : 'Verified OpenStreetMap Temple'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.poppins(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.location_on,
+                                      color: Colors.white70,
+                                      size: 13,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        t.location,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.poppins(
+                                          color: Colors.white70,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Icon(
+                                      Icons.queue,
+                                      color: Colors.white70,
+                                      size: 13,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        t.waitTime,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.poppins(
+                                          color: Colors.white70,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Container(
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white24,
+                                          borderRadius: BorderRadius.circular(
+                                            18,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            'View Queue',
+                                            style: GoogleFonts.poppins(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Container(
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          gradient: const LinearGradient(
+                                            colors: [
+                                              Color(0xFFF59E0B),
+                                              Color(0xFFEA580C),
+                                            ],
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            18,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            'Book Darshan',
+                                            style: GoogleFonts.poppins(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
         ),
         const SizedBox(height: 12),
         SmoothPageIndicator(
@@ -485,8 +819,18 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
     );
   }
 
-  // ── AI Temple Recommendation Card ──────────────────────────────────────────
+  // ── Live Temple Insights Banner ────────────────────────────────────────────
   Widget _buildAiRecommendationCard() {
+    final nearest = _filteredTemples.isNotEmpty ? _filteredTemples.first : null;
+    final headline = _usingDemoFallback
+        ? 'Showing sample reference schedule'
+        : (nearest != null
+              ? 'Nearest: ${nearest.name}${nearest.distanceKm != null ? ' (${nearest.distanceKm!.toStringAsFixed(1)} km)' : ''}'
+              : 'Searching OpenStreetMap temples');
+    final subline = _usingDemoFallback
+        ? 'Unverified demo figures shown because live OpenStreetMap lookup was skipped.'
+        : 'Open any temple to check verified OSM timings, contact details, map directions, and live Firestore queue status.';
+
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
@@ -513,7 +857,11 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
               color: Colors.white24,
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.auto_awesome, color: Colors.white, size: 22),
+            child: const Icon(
+              Icons.temple_hindu,
+              color: Colors.white,
+              size: 22,
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -521,18 +869,33 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '🙏 AI Temple Recommendation',
-                  style: GoogleFonts.poppins(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                  _usingDemoFallback
+                      ? 'Demo Reference Guide'
+                      : 'Live Temple Directory',
+                  style: GoogleFonts.poppins(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Best time to visit Tirumala tomorrow:\n5:00 AM – 7:00 AM',
-                  style: GoogleFonts.poppins(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, height: 1.4),
+                  headline,
+                  style: GoogleFonts.poppins(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.4,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Expected crowd is LOW. Free Darshan waiting time may be under 15 minutes.',
-                  style: GoogleFonts.poppins(color: Colors.white70, fontSize: 11, height: 1.4),
+                  subline,
+                  style: GoogleFonts.poppins(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),
@@ -545,48 +908,53 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
   // ── Shimmer Loading State ──────────────────────────────────────────────────
   Widget _buildShimmerLoading() {
     return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          height: 240,
-          decoration: BoxDecoration(
-            color: Colors.grey.shade200,
-            borderRadius: BorderRadius.circular(28),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Container(
-          height: 100,
-          decoration: BoxDecoration(
-            color: Colors.grey.shade200,
-            borderRadius: BorderRadius.circular(28),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          padding: const EdgeInsets.all(16),
           children: [
-            Container(width: 150, height: 20, color: Colors.grey.shade200),
-            Container(width: 50, height: 20, color: Colors.grey.shade200),
-          ],
-        ),
-        const SizedBox(height: 16),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 14,
-          mainAxisSpacing: 14,
-          childAspectRatio: 0.55,
-          children: List.generate(4, (index) => Container(
-            decoration: BoxDecoration(
-              color: Colors.grey.shade200,
-              borderRadius: BorderRadius.circular(24),
+            Container(
+              height: 240,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade200,
+                borderRadius: BorderRadius.circular(28),
+              ),
             ),
-          )),
-        ),
-      ],
-    ).animate(onPlay: (controller) => controller.repeat(reverse: true)).fade(begin: 0.5, end: 0.8, duration: 800.ms);
+            const SizedBox(height: 20),
+            Container(
+              height: 100,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade200,
+                borderRadius: BorderRadius.circular(28),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(width: 150, height: 20, color: Colors.grey.shade200),
+                Container(width: 50, height: 20, color: Colors.grey.shade200),
+              ],
+            ),
+            const SizedBox(height: 16),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisSpacing: 14,
+              mainAxisSpacing: 14,
+              childAspectRatio: 0.55,
+              children: List.generate(
+                4,
+                (index) => Container(
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade200,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        )
+        .animate(onPlay: (controller) => controller.repeat(reverse: true))
+        .fade(begin: 0.5, end: 0.8, duration: 800.ms);
   }
 
   // ── Error State / Location Disabled ────────────────────────────────────────
@@ -597,12 +965,21 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.cloud_off_rounded, size: 64, color: Color(0xFF94A3B8)),
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 64,
+              color: Color(0xFF94A3B8),
+            ),
             const SizedBox(height: 16),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(fontSize: 15, color: context.colors.textSecondary, fontWeight: FontWeight.w600, height: 1.5),
+              style: GoogleFonts.poppins(
+                fontSize: 15,
+                color: context.colors.textSecondary,
+                fontWeight: FontWeight.w600,
+                height: 1.5,
+              ),
             ),
             const SizedBox(height: 20),
             Wrap(
@@ -611,22 +988,35 @@ class _TempleBookingDashboardScreenState extends State<TempleBookingDashboardScr
               alignment: WrapAlignment.center,
               children: [
                 ElevatedButton(
-                  onPressed: _startSimulatedLoading,
+                  onPressed: () => _loadNearbyTemples(forceRefresh: true),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFEA580C),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
                   ),
-                  child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'Retry',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
                 OutlinedButton(
                   onPressed: _useDemoFallbackTemples,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFEA580C),
                     side: const BorderSide(color: Color(0xFFEA580C)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
                   ),
                   child: const Text('Browse Demo Reference'),
                 ),
@@ -670,7 +1060,8 @@ class _TempleGridCardState extends State<TempleGridCard> {
 
   Color _getCrowdBarColor(String level) {
     if (level.toLowerCase() == 'low') return const Color(0xFF22C55E);
-    if (level.toLowerCase() == 'medium' || level.toLowerCase() == 'moderate') return const Color(0xFFF59E0B);
+    if (level.toLowerCase() == 'medium' || level.toLowerCase() == 'moderate')
+      return const Color(0xFFF59E0B);
     return const Color(0xFFEF4444);
   }
 
@@ -691,11 +1082,22 @@ class _TempleGridCardState extends State<TempleGridCard> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 6, height: 6,
-            decoration: BoxDecoration(color: badgeColor, shape: BoxShape.circle),
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: badgeColor,
+              shape: BoxShape.circle,
+            ),
           ),
           const SizedBox(width: 4),
-          Text(qStatus, style: TextStyle(color: badgeColor, fontSize: 9, fontWeight: FontWeight.bold)),
+          Text(
+            qStatus,
+            style: TextStyle(
+              color: badgeColor,
+              fontSize: 9,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -733,9 +1135,12 @@ class _TempleGridCardState extends State<TempleGridCard> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: GestureDetector(
-        onTap: () => Navigator.push(context, MaterialPageRoute(
-          builder: (_) => TempleDetailsScreen(temple: widget.temple),
-        )),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => TempleDetailsScreen(temple: widget.temple),
+          ),
+        ),
         child: AnimatedScale(
           scale: _isHovered ? 1.02 : 1.0,
           duration: const Duration(milliseconds: 200),
@@ -760,7 +1165,9 @@ class _TempleGridCardState extends State<TempleGridCard> {
                 Stack(
                   children: [
                     ClipRRect(
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(23)),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(23),
+                      ),
                       child: widget.temple.imageUrl.startsWith('http')
                           ? CachedNetworkImage(
                               imageUrl: widget.temple.imageUrl,
@@ -780,21 +1187,44 @@ class _TempleGridCardState extends State<TempleGridCard> {
                                 ),
                               ),
                             )
-                          : Image.asset(
+                          : widget.temple.imageUrl.isNotEmpty
+                          ? Image.asset(
                               widget.temple.imageUrl,
                               height: 180,
                               width: double.infinity,
                               fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Container(
-                                height: 180,
-                                width: double.infinity,
-                                color: context.colors.iceBlue,
-                                child: Center(
-                                  child: Icon(
-                                    Icons.temple_hindu_rounded,
-                                    size: 40,
-                                    color: context.colors.textSecondary,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  Container(
+                                    height: 180,
+                                    width: double.infinity,
+                                    color: context.colors.iceBlue,
+                                    child: Center(
+                                      child: Icon(
+                                        Icons.temple_hindu_rounded,
+                                        size: 40,
+                                        color: context.colors.textSecondary,
+                                      ),
+                                    ),
                                   ),
+                            )
+                          : Container(
+                              height: 180,
+                              width: double.infinity,
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Color(0xFFEA580C),
+                                    Color(0xFF9A3412),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.temple_hindu_rounded,
+                                  size: 44,
+                                  color: Colors.white70,
                                 ),
                               ),
                             ),
@@ -803,14 +1233,21 @@ class _TempleGridCardState extends State<TempleGridCard> {
                       top: 8,
                       left: 8,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: badgeColor,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
                           widget.temple.status,
-                          style: GoogleFonts.poppins(color: Colors.white, fontSize: 8.5, fontWeight: FontWeight.bold),
+                          style: GoogleFonts.poppins(
+                            color: Colors.white,
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ),
@@ -827,19 +1264,31 @@ class _TempleGridCardState extends State<TempleGridCard> {
                         // Name & location
                         Text(
                           widget.temple.name,
-                          style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.bold, color: context.colors.textPrimary),
+                          style: GoogleFonts.poppins(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: context.colors.textPrimary,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
                         Row(
                           children: [
-                            Icon(Icons.location_on, size: 10, color: context.colors.textSecondary),
+                            Icon(
+                              Icons.location_on,
+                              size: 10,
+                              color: context.colors.textSecondary,
+                            ),
                             const SizedBox(width: 3),
                             Expanded(
                               child: Text(
                                 widget.temple.location,
-                                style: GoogleFonts.poppins(fontSize: 10.5, color: context.colors.textSecondary, fontWeight: FontWeight.w500),
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10.5,
+                                  color: context.colors.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -848,69 +1297,84 @@ class _TempleGridCardState extends State<TempleGridCard> {
                         ),
                         const SizedBox(height: 8),
 
-                        // Live status / wait time row
+                        // Live status / distance row
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            _buildLiveQueueBadge(widget.temple.queueStatus),
-                            Text('⏱ ${widget.temple.waitTime}',
-                                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: context.colors.textSecondary)),
+                            Flexible(
+                              child: _buildLiveQueueBadge(
+                                widget.temple.queueStatus,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              widget.temple.distanceKm != null
+                                  ? '${widget.temple.distanceKm!.toStringAsFixed(1)} km'
+                                  : widget.temple.waitTime,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: context.colors.textSecondary,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
 
-                        // Crowd Level Meter
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('Crowd Level', style: GoogleFonts.poppins(fontSize: 10, color: context.colors.textSecondary, fontWeight: FontWeight.w600)),
-                            Text(widget.temple.crowdLevel, style: GoogleFonts.poppins(fontSize: 10, fontWeight: FontWeight.bold, color: _getCrowdBarColor(widget.temple.crowdLevel))),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        _buildCrowdMeter(widget.temple.crowdLevel),
-                        const SizedBox(height: 8),
-
-                        // Best Time today
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFFBEB),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFFEF3C7)),
-                          ),
-                          child: Row(
+                        if (widget.temple.isReferenceSchedule) ...[
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Icon(Icons.star, color: Color(0xFFF59E0B), size: 11),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Best Time: ${widget.temple.bestTime}',
-                                        style: GoogleFonts.poppins(fontSize: 9, color: const Color(0xFFB45309), fontWeight: FontWeight.bold)),
-                                    Text('Low crowd expected',
-                                        style: GoogleFonts.poppins(fontSize: 8, color: const Color(0xFFD97706))),
-                                  ],
+                              Text(
+                                'Crowd Level (Sample)',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10,
+                                  color: context.colors.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                widget.temple.crowdLevel,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: _getCrowdBarColor(
+                                    widget.temple.crowdLevel,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(height: 6),
-
-                        // Best Day this week
-                        Row(
-                          children: [
-                            const Icon(Icons.calendar_month, color: Color(0xFFEA580C), size: 12),
-                            const SizedBox(width: 4),
-                            Text('Best Day: ${widget.temple.bestDay}',
-                                style: GoogleFonts.poppins(fontSize: 9, color: context.colors.textSecondary, fontWeight: FontWeight.w600)),
-                          ],
-                        ),
+                          const SizedBox(height: 4),
+                          _buildCrowdMeter(widget.temple.crowdLevel),
+                        ] else ...[
+                          Text(
+                            widget.temple.openingHoursRaw != null
+                                ? 'Hours: ${widget.temple.openingHoursRaw}'
+                                : 'Hours: Not available',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 10,
+                              color: context.colors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.temple.phoneNumber != null
+                                ? 'Phone: ${widget.temple.phoneNumber}'
+                                : 'Contact: Not available',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 10,
+                              color: context.colors.textSecondary,
+                            ),
+                          ),
+                        ],
                         const Spacer(),
 
-                        // Darshan pricing & Availability info
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(6),
@@ -918,15 +1382,19 @@ class _TempleGridCardState extends State<TempleGridCard> {
                             color: context.colors.background,
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('🎫 Free Darshan: Today Available',
-                                  style: GoogleFonts.poppins(fontSize: 8.5, color: const Color(0xFF22C55E), fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 2),
-                              Text('💰 Special Entry: ${widget.temple.specialEntryPrice} (Next: ${widget.temple.nextSlot})',
-                                  style: GoogleFonts.poppins(fontSize: 8.5, color: const Color(0xFF2563EB), fontWeight: FontWeight.w600)),
-                            ],
+                          child: Text(
+                            widget.temple.isReferenceSchedule
+                                ? 'Reference Schedule (Sample Only)'
+                                : 'Open to view map, hours & Darshan booking',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 9,
+                              color: widget.temple.isReferenceSchedule
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFFEA580C),
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],

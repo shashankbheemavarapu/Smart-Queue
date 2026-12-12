@@ -27,13 +27,15 @@ class _SplashScreenState extends State<SplashScreen>
       duration: const Duration(milliseconds: 1500),
     );
 
-    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeIn),
-    );
+    _fadeAnimation = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeIn));
 
-    _scaleAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutBack),
-    );
+    _scaleAnimation = Tween<double>(
+      begin: 0.8,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutBack));
 
     _controller.forward();
 
@@ -81,7 +83,10 @@ class _SplashScreenState extends State<SplashScreen>
                     children: [
                       // Glowing Icon
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 140, maxHeight: 140),
+                        constraints: const BoxConstraints(
+                          maxWidth: 140,
+                          maxHeight: 140,
+                        ),
                         child: Container(
                           padding: const EdgeInsets.all(24),
                           decoration: BoxDecoration(
@@ -108,7 +113,8 @@ class _SplashScreenState extends State<SplashScreen>
                       Text(
                         'SmartQueue',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                        style: Theme.of(context).textTheme.displayLarge
+                            ?.copyWith(
                               color: context.colors.primary,
                               letterSpacing: 1.2,
                             ),
@@ -120,15 +126,17 @@ class _SplashScreenState extends State<SplashScreen>
                         'Skip the Queue, Save Your Time',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                              color: context.colors.textSecondary,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          color: context.colors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
 
                       const SizedBox(height: 48),
                       // Loading Indicator
                       CircularProgressIndicator(
-                        valueColor: AlwaysStoppedAnimation<Color>(context.colors.primary),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          context.colors.primary,
+                        ),
                         strokeWidth: 3,
                       ),
                     ],

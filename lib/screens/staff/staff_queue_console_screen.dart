@@ -18,7 +18,7 @@ class StaffQueueConsoleScreen extends StatefulWidget {
   final Stream<List<QueueDocumentModel>>? queuesOverrideStream;
   @visibleForTesting
   final Stream<List<QueueTokenModel>> Function(String placeId)?
-      tokensOverrideBuilder;
+  tokensOverrideBuilder;
 
   const StaffQueueConsoleScreen({
     super.key,
@@ -44,28 +44,26 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
   void initState() {
     super.initState();
     _authService = widget.authService ?? AuthService();
-    _queueRepo = widget.queueRepository ?? QueueRepository(authService: _authService);
+    _queueRepo =
+        widget.queueRepository ?? QueueRepository(authService: _authService);
   }
 
-  Future<void> _runStaffAction(Future<void> Function() action, String okMsg) async {
+  Future<void> _runStaffAction(
+    Future<void> Function() action,
+    String okMsg,
+  ) async {
     if (_isBusy) return;
     setState(() => _isBusy = true);
     try {
       await action();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(okMsg),
-          backgroundColor: context.colors.success,
-        ),
+        SnackBar(content: Text(okMsg), backgroundColor: context.colors.success),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('$e'),
-          backgroundColor: context.colors.error,
-        ),
+        SnackBar(content: Text('$e'), backgroundColor: context.colors.error),
       );
     } finally {
       if (mounted) setState(() => _isBusy = false);
@@ -244,7 +242,8 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
 
           return StreamBuilder<List<QueueDocumentModel>>(
             stream:
-                widget.queuesOverrideStream ?? _queueRepo.watchAllQueues(limit: 50),
+                widget.queuesOverrideStream ??
+                _queueRepo.watchAllQueues(limit: 50),
             builder: (context, queueSnap) {
               if (queueSnap.connectionState == ConnectionState.waiting &&
                   !queueSnap.hasData) {
@@ -289,7 +288,9 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                                 child: _buildQueueList(queues, selected),
                               ),
                               const SizedBox(width: 24),
-                              Expanded(child: _buildSelectedQueuePanel(selected)),
+                              Expanded(
+                                child: _buildSelectedQueuePanel(selected),
+                              ),
                             ],
                           )
                         : Column(
@@ -363,7 +364,10 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                     ),
                     subtitle: Text(
                       'Serving ${q.nowServingToken} • ${q.waitingCount} waiting',
-                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                      style: TextStyle(
+                        color: colors.textSecondary,
+                        fontSize: 12,
+                      ),
                     ),
                     trailing: Chip(
                       label: Text(
@@ -390,7 +394,8 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
 
   Widget _buildSelectedQueuePanel(QueueDocumentModel queue) {
     final colors = context.colors;
-    final isDining = queue.category.toLowerCase().contains('restaurant') ||
+    final isDining =
+        queue.category.toLowerCase().contains('restaurant') ||
         queue.category.toLowerCase().contains('dining');
 
     return Column(
@@ -398,7 +403,9 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
       children: [
         Card(
           color: colors.cardBackground,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -440,9 +447,21 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                   spacing: 12,
                   runSpacing: 12,
                   children: [
-                    _metricTile('Now Serving', queue.nowServingToken, colors.success),
-                    _metricTile('Waiting', '${queue.waitingCount}', colors.warning),
-                    _metricTile('Last Issued', '${queue.lastIssuedNumber}', colors.primary),
+                    _metricTile(
+                      'Now Serving',
+                      queue.nowServingToken,
+                      colors.success,
+                    ),
+                    _metricTile(
+                      'Waiting',
+                      '${queue.waitingCount}',
+                      colors.warning,
+                    ),
+                    _metricTile(
+                      'Last Issued',
+                      '${queue.lastIssuedNumber}',
+                      colors.primary,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -464,12 +483,12 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                       onSelected: _isBusy
                           ? null
                           : (_) => _runStaffAction(
-                                () => _queueRepo.updateQueueControl(
-                                  queue.placeId,
-                                  queueStatus: state,
-                                ),
-                                'Queue status updated to ${state.toUpperCase()}.',
+                              () => _queueRepo.updateQueueControl(
+                                queue.placeId,
+                                queueStatus: state,
                               ),
+                              'Queue status updated to ${state.toUpperCase()}.',
+                            ),
                     );
                   }).toList(),
                 ),
@@ -485,7 +504,9 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
-                    children: ['idle', 'preparing', 'ready', 'served'].map((stage) {
+                    children: ['idle', 'preparing', 'ready', 'served'].map((
+                      stage,
+                    ) {
                       final active = queue.kitchenStatus == stage;
                       return ChoiceChip(
                         label: Text(stage.toUpperCase()),
@@ -493,12 +514,12 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                         onSelected: _isBusy
                             ? null
                             : (_) => _runStaffAction(
-                                  () => _queueRepo.updateQueueControl(
-                                    queue.placeId,
-                                    kitchenStatus: stage,
-                                  ),
-                                  'Kitchen stage set to ${stage.toUpperCase()}.',
+                                () => _queueRepo.updateQueueControl(
+                                  queue.placeId,
+                                  kitchenStatus: stage,
                                 ),
+                                'Kitchen stage set to ${stage.toUpperCase()}.',
+                              ),
                       );
                     }).toList(),
                   ),
@@ -510,7 +531,9 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
         const SizedBox(height: 16),
         Card(
           color: colors.cardBackground,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -558,8 +581,9 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                             Row(
                               children: [
                                 CircleAvatar(
-                                  backgroundColor:
-                                      badgeColor.withValues(alpha: 0.14),
+                                  backgroundColor: badgeColor.withValues(
+                                    alpha: 0.14,
+                                  ),
                                   child: Text(
                                     t.tokenNumber,
                                     style: TextStyle(
@@ -572,7 +596,8 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         '${t.tokenNumber} • ${t.patientName}',
@@ -605,27 +630,40 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                                     onPressed: _isBusy
                                         ? null
                                         : () => _runStaffAction(
-                                              () => _queueRepo.completeToken(
-                                                queue.placeId,
-                                                t.tokenId,
-                                              ),
-                                              'Token ${t.tokenNumber} completed.',
+                                            () => _queueRepo.completeToken(
+                                              queue.placeId,
+                                              t.tokenId,
                                             ),
-                                    icon: const Icon(Icons.check_circle_outline, size: 16),
+                                            'Token ${t.tokenNumber} completed.',
+                                          ),
+                                    icon: const Icon(
+                                      Icons.check_circle_outline,
+                                      size: 16,
+                                    ),
                                     label: const Text('Complete'),
                                   ),
                                   OutlinedButton.icon(
                                     onPressed: _isBusy
                                         ? null
-                                        : () => _promptSkipOrCancel(t, 'skipped'),
-                                    icon: const Icon(Icons.skip_next_rounded, size: 16),
+                                        : () =>
+                                              _promptSkipOrCancel(t, 'skipped'),
+                                    icon: const Icon(
+                                      Icons.skip_next_rounded,
+                                      size: 16,
+                                    ),
                                     label: const Text('Skip'),
                                   ),
                                   OutlinedButton.icon(
                                     onPressed: _isBusy
                                         ? null
-                                        : () => _promptSkipOrCancel(t, 'cancelled'),
-                                    icon: const Icon(Icons.cancel_outlined, size: 16),
+                                        : () => _promptSkipOrCancel(
+                                            t,
+                                            'cancelled',
+                                          ),
+                                    icon: const Icon(
+                                      Icons.cancel_outlined,
+                                      size: 16,
+                                    ),
                                     label: const Text('Cancel'),
                                   ),
                                   if (isDining)
@@ -633,15 +671,20 @@ class _StaffQueueConsoleScreenState extends State<StaffQueueConsoleScreen> {
                                       onPressed: _isBusy
                                           ? null
                                           : () => _runStaffAction(
-                                                () => _queueRepo.updateTokenKitchenStatus(
-                                                  t.tokenId,
-                                                  t.kitchenStatus == 'preparing'
-                                                      ? 'ready'
-                                                      : 'preparing',
-                                                ),
-                                                'Updated kitchen status for ${t.tokenNumber}.',
-                                              ),
-                                      icon: const Icon(Icons.restaurant_rounded, size: 16),
+                                              () => _queueRepo
+                                                  .updateTokenKitchenStatus(
+                                                    t.tokenId,
+                                                    t.kitchenStatus ==
+                                                            'preparing'
+                                                        ? 'ready'
+                                                        : 'preparing',
+                                                  ),
+                                              'Updated kitchen status for ${t.tokenNumber}.',
+                                            ),
+                                      icon: const Icon(
+                                        Icons.restaurant_rounded,
+                                        size: 16,
+                                      ),
                                       label: Text(
                                         t.kitchenStatus == 'preparing'
                                             ? 'Mark Food Ready'

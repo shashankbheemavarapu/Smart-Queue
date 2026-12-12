@@ -68,9 +68,9 @@ void main() {
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
             builder: (context, widget) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(textScale),
-              ),
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(textScale)),
               child: ResponsiveTextScale(
                 child: widget ?? const SizedBox.shrink(),
               ),
@@ -92,35 +92,62 @@ void main() {
     expect(
       overflowErrors,
       isEmpty,
-      reason: 'Overflow detected at width $width (theme=$themeMode, scale=$textScale): '
+      reason:
+          'Overflow detected at width $width (theme=$themeMode, scale=$textScale): '
           '${overflowErrors.map((e) => e.exceptionAsString()).join('\n')}',
     );
   }
 
   group('HomeDashboard navigation chrome breakpoints', () {
-    testWidgets('switches bottom nav, collapsed rail, and extended sidebar', (tester) async {
-      await pumpResponsiveWidget(tester, child: const HomeDashboard(key: ValueKey('w360')), width: 360);
+    testWidgets('switches bottom nav, collapsed rail, and extended sidebar', (
+      tester,
+    ) async {
+      await pumpResponsiveWidget(
+        tester,
+        child: const HomeDashboard(key: ValueKey('w360')),
+        width: 360,
+      );
       expect(find.byType(FloatingActionButton), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
 
-      await pumpResponsiveWidget(tester, child: const HomeDashboard(key: ValueKey('w768')), width: 768);
+      await pumpResponsiveWidget(
+        tester,
+        child: const HomeDashboard(key: ValueKey('w768')),
+        width: 768,
+      );
       expect(find.byType(FloatingActionButton), findsNothing);
-      final tabletRail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+      final tabletRail = tester.widget<NavigationRail>(
+        find.byType(NavigationRail),
+      );
       expect(tabletRail.extended, isFalse);
 
-      await pumpResponsiveWidget(tester, child: const HomeDashboard(key: ValueKey('w1280')), width: 1280);
-      final desktopRail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+      await pumpResponsiveWidget(
+        tester,
+        child: const HomeDashboard(key: ValueKey('w1280')),
+        width: 1280,
+      );
+      final desktopRail = tester.widget<NavigationRail>(
+        find.byType(NavigationRail),
+      );
       expect(desktopRail.extended, isTrue);
 
-      await pumpResponsiveWidget(tester, child: const HomeDashboard(key: ValueKey('w1920')), width: 1920);
-      final wideRail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+      await pumpResponsiveWidget(
+        tester,
+        child: const HomeDashboard(key: ValueKey('w1920')),
+        width: 1920,
+      );
+      final wideRail = tester.widget<NavigationRail>(
+        find.byType(NavigationRail),
+      );
       expect(wideRail.extended, isTrue);
     });
   });
 
   group('No overflow across widths, dark mode, and 150% text scale', () {
     for (final width in widths) {
-      testWidgets('Screens render without overflow at width $width', (tester) async {
+      testWidgets('Screens render without overflow at width $width', (
+        tester,
+      ) async {
         await pumpResponsiveWidget(
           tester,
           child: const SplashScreen(),
@@ -188,7 +215,10 @@ void main() {
 
         await pumpResponsiveWidget(
           tester,
-          child: const LiveQueueTrackingScreen(hospitalId: 1, tokenCode: 'A-43'),
+          child: const LiveQueueTrackingScreen(
+            hospitalId: 1,
+            tokenCode: 'A-43',
+          ),
           width: width,
           themeMode: ThemeMode.dark,
           textScale: 1.5,

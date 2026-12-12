@@ -36,6 +36,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
   bool _isLoadingHospitals = false;
   bool _isFromCache = false;
   DateTime? _cachedAt;
+  double _searchRadiusMeters = 12000;
   int _tileErrorCount = 0;
   int _tileLayerVersion = 0;
   String? _errorMessage;
@@ -85,7 +86,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
     super.dispose();
   }
 
-  Future<void> _determinePosition() async {
+  Future<void> _determinePosition({bool forceRefresh = false}) async {
     setState(() => _isLoadingLocation = true);
     final sw = Stopwatch()..start();
     // Instant cache display using last known/default position before GPS settles.
@@ -93,7 +94,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
     final earlySnap = await _placesService.peekCachedNearby(
       position: fallbackPos,
       categoryType: 'Hospitals',
-      radiusInMeters: 50000,
+      radiusInMeters: _searchRadiusMeters,
     );
     if (mounted && earlySnap != null && earlySnap.places.isNotEmpty) {
       setState(() {
@@ -108,7 +109,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
       });
     }
 
-    final pos = await _placesService.getCurrentOrFallbackPosition();
+    final pos = await _placesService.getCurrentOrFallbackPosition(
+      forceRefresh: forceRefresh,
+    );
     sw.stop();
 
     if (mounted) {
@@ -118,7 +121,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         _errorMessage = null;
       });
       _mapController.move(LatLng(pos.latitude, pos.longitude), 13.5);
-      await _fetchHospitals();
+      await _fetchHospitals(forceRefresh: forceRefresh);
     }
   }
 
@@ -142,7 +145,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
       final results = await _placesService.getNearbyPlaces(
         position: _currentPosition!,
         categoryType: 'Hospitals',
-        radiusInMeters: 50000,
+        radiusInMeters: _searchRadiusMeters,
         forceRefresh: forceRefresh,
         cancelToken: token,
       );
@@ -215,11 +218,23 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
         temp.sort((a, b) => a.distanceInKm.compareTo(b.distanceInKm));
         break;
       case 'Open Now':
-        temp = temp.where((h) => h.openNow).toList();
-        temp.sort((a, b) => a.distanceInKm.compareTo(b.distanceInKm));
+        temp = temp.where((h) => !h.hasVerifiedHours || h.openNow).toList();
+        temp.sort((a, b) {
+          final aVerified = a.hasVerifiedHours && a.openNow ? 1 : 0;
+          final bVerified = b.hasVerifiedHours && b.openNow ? 1 : 0;
+          if (bVerified != aVerified) return bVerified.compareTo(aVerified);
+          return a.distanceInKm.compareTo(b.distanceInKm);
+        });
         break;
       case 'Highest Rated':
-        temp.sort((a, b) => b.rating.compareTo(a.rating));
+        temp.sort((a, b) {
+          final aRated = a.hasVerifiedRating ? 1 : 0;
+          final bRated = b.hasVerifiedRating ? 1 : 0;
+          if (bRated != aRated) return bRated.compareTo(aRated);
+          final ratingCmp = b.rating.compareTo(a.rating);
+          if (ratingCmp != 0) return ratingCmp;
+          return a.distanceInKm.compareTo(b.distanceInKm);
+        });
         break;
     }
     _filteredHospitals = temp;
@@ -370,6 +385,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                   optionsBuilder: (TextEditingValue textEditingValue) async {
                     _latestSearchQuery = textEditingValue.text;
                     final currentQuery = textEditingValue.text;
+                    _searchController.text = currentQuery;
 
                     _onSearchChanged(currentQuery);
                     if (currentQuery.trim().length < 3) {
@@ -442,6 +458,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                                     icon: const Icon(Icons.close, size: 18),
                                     onPressed: () {
                                       textEditingController.clear();
+                                      _searchController.clear();
                                       _onSearchChanged('');
                                     },
                                   )
@@ -893,9 +910,9 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
               ElevatedButton(
                 onPressed: () {
                   if (_currentPosition == null) {
-                    _determinePosition();
+                    _determinePosition(forceRefresh: true);
                   } else {
-                    _fetchHospitals();
+                    _fetchHospitals(forceRefresh: true);
                   }
                 },
                 style: ElevatedButton.styleFrom(
@@ -915,28 +932,65 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
 
     if (_filteredHospitals.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(FontAwesomeIcons.hospital, size: 52, color: Colors.grey[300]),
-            const SizedBox(height: 16),
-            Text(
-              'No hospitals found',
-              style: TextStyle(
-                color: context.colors.textSecondary,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                FontAwesomeIcons.hospital,
+                size: 52,
+                color: Colors.grey[300],
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Try adjusting your search or filter',
-              style: TextStyle(
-                color: context.colors.textSecondary,
-                fontSize: 13,
+              const SizedBox(height: 16),
+              Text(
+                'No hospitals found within ${(_searchRadiusMeters / 1000).round()} km',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: context.colors.textSecondary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                'Try adjusting your filter or expanding the search radius.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: context.colors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (_searchRadiusMeters < 25000)
+                    ElevatedButton(
+                      onPressed: () {
+                        setState(() => _searchRadiusMeters = 25000);
+                        _fetchHospitals(forceRefresh: true);
+                      },
+                      child: const Text('Expand to 25 km'),
+                    ),
+                  if (_activeFilter != 'Nearest' ||
+                      _searchController.text.isNotEmpty)
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          _activeFilter = 'Nearest';
+                          _searchController.clear();
+                          _applyFilter();
+                        });
+                      },
+                      child: const Text('Reset Filters'),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -1040,22 +1094,30 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: h.openNow
-                                ? const Color(0xFF10B981)
-                                : const Color(0xFFEF4444),
+                            color: !h.hasVerifiedHours
+                                ? const Color(0xFF64748B)
+                                : (h.openNow
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFFEF4444)),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                h.openNow ? Icons.check_circle : Icons.cancel,
+                                !h.hasVerifiedHours
+                                    ? Icons.schedule
+                                    : (h.openNow
+                                          ? Icons.check_circle
+                                          : Icons.cancel),
                                 color: Colors.white,
                                 size: 12,
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                h.openNow ? 'Open' : 'Closed',
+                                !h.hasVerifiedHours
+                                    ? 'Hours N/A'
+                                    : (h.openNow ? 'Open' : 'Closed'),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 11,
@@ -1066,7 +1128,7 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                           ),
                         ),
                       ),
-                      // Rating badge
+                      // Rating / verification badge
                       Positioned(
                         bottom: 10,
                         left: 12,
@@ -1082,26 +1144,33 @@ class _NearbyHospitalsScreenState extends State<NearbyHospitalsScreen>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.star,
-                                color: Color(0xFFF59E0B),
+                              Icon(
+                                h.hasVerifiedRating
+                                    ? Icons.star
+                                    : Icons.verified_outlined,
+                                color: h.hasVerifiedRating
+                                    ? const Color(0xFFF59E0B)
+                                    : const Color(0xFF2563EB),
                                 size: 13,
                               ),
                               const SizedBox(width: 3),
                               Text(
-                                h.rating.toStringAsFixed(1),
+                                h.hasVerifiedRating
+                                    ? h.rating.toStringAsFixed(1)
+                                    : 'OSM Verified',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 12,
                                 ),
                               ),
-                              Text(
-                                ' (${h.userRatingsTotal})',
-                                style: TextStyle(
-                                  color: context.colors.textSecondary,
-                                  fontSize: 10,
+                              if (h.userRatingsTotal > 0)
+                                Text(
+                                  ' (${h.userRatingsTotal})',
+                                  style: TextStyle(
+                                    color: context.colors.textSecondary,
+                                    fontSize: 10,
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ),

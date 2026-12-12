@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""SmartQueue Enterprise CI/CD & Security Excel Report Generator.
+"""SmartQueue Consolidated CI/CD & Release Excel Report Generator.
 
-Generates a 15-sheet openpyxl workbook strictly from actual CI/local execution
-outputs (never fabricating PASS results for missing tools or staging targets).
+Generates SmartQueue_Test_Report.xlsx (10 worksheets) strictly from actual
+machine-readable CI and local execution outputs. Never fabricates PASS for
+unconfigured, unavailable, skipped, or blocked suites.
 """
 
 from __future__ import annotations
@@ -22,33 +23,39 @@ from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-TEST_SHEETS = [
-    "Functional Testing",
-    "UIUX Testing",
-    "Compatibility Testing",
-    "Performance Testing",
-    "Security Testing",
-    "Dependency Testing",
-    "API Testing",
-    "Database Testing",
-    "Accessibility Testing",
-    "MobileSpecific Testing",
-    "Regression Testing",
-    "EndtoEnd E2E Testing",
+CHECK_SHEETS = [
+    "Flutter Tests",
+    "Node Functions Tests",
+    "Selenium Tests",
+    "Appium Tests",
+    "Load Tests",
+    "Security Tests",
+    "Build Verification",
+    "Performance Metrics",
 ]
 
 ALL_SHEETS = [
-    "Dashboard",
-    "Analysis",
-    *TEST_SHEETS,
-    "Defect Log",
+    "Executive Summary",
+    *CHECK_SHEETS,
+    "Known Issues",
 ]
+
+ALLOWED_STATUSES = (
+    "PASS",
+    "FAIL",
+    "SKIPPED",
+    "BLOCKED",
+    "NOT CONFIGURED",
+    "NOT AVAILABLE",
+)
 
 STATUS_COLORS = {
     "PASS": ("DCFCE7", "166534"),
     "FAIL": ("FEE2E2", "991B1B"),
-    "SKIP": ("E5E7EB", "374151"),
+    "SKIPPED": ("E5E7EB", "374151"),
     "BLOCKED": ("FFEDD5", "9A3412"),
+    "NOT CONFIGURED": ("FEF3C7", "92400E"),
+    "NOT AVAILABLE": ("E2E8F0", "334155"),
 }
 
 SEVERITY_COLORS = {
@@ -60,33 +67,40 @@ SEVERITY_COLORS = {
 }
 
 
+def normalize_status(raw: str | None, fallback: str = "BLOCKED") -> str:
+    val = (raw or "").strip().upper()
+    if val == "SKIP":
+        return "SKIPPED"
+    if val in ALLOWED_STATUSES:
+        return val
+    return fallback
+
+
 @dataclass
-class TestRecord:
+class CheckRecord:
     sheet: str
     test_id: str
     name: str
-    status: str  # PASS | FAIL | SKIP | BLOCKED
+    status: str  # PASS | FAIL | SKIPPED | BLOCKED | NOT CONFIGURED | NOT AVAILABLE
     duration: str
     timestamp: str
     notes: str
     source: str
-    # Optional extended Dependency Testing columns
     severity: str = ""
-    package: str = ""
+    location_or_pkg: str = ""
     installed_version: str = ""
     fixed_version: str = ""
-    license_name: str = ""
 
 
 @dataclass
-class DefectRecord:
-    defect_id: str
+class IssueRecord:
+    issue_id: str
     category: str
     severity: str  # CRITICAL | HIGH | MEDIUM | LOW | INFO
+    status: str  # OPEN | BLOCKED | NOT CONFIGURED | NOT AVAILABLE
     source: str
     location: str
     summary: str
-    status: str
     details: str
 
 
@@ -98,10 +112,10 @@ class SecurityCounts:
     low: int = 0
     info: int = 0
     secrets: int = 0
-    dast_status: str = "BLOCKED"
     sast_status: str = "BLOCKED"
-    trivy_status: str = "BLOCKED"
     gitleaks_status: str = "BLOCKED"
+    trivy_status: str = "BLOCKED"
+    dast_status: str = "BLOCKED"
 
     def bump(self, severity: str) -> None:
         sev = severity.upper()
@@ -120,17 +134,23 @@ class SecurityCounts:
 @dataclass
 class ReportData:
     run_id: str
+    workflow_run_url: str
     commit_sha: str
     branch: str
     timestamp: str
     total_duration: str
-    records_by_sheet: dict[str, list[TestRecord]] = field(
-        default_factory=lambda: {name: [] for name in TEST_SHEETS}
+    records_by_sheet: dict[str, list[CheckRecord]] = field(
+        default_factory=lambda: {name: [] for name in CHECK_SHEETS}
     )
-    defects: list[DefectRecord] = field(default_factory=list)
+    issues: list[IssueRecord] = field(default_factory=list)
     security: SecurityCounts = field(default_factory=SecurityCounts)
+    suite_statuses: dict[str, dict[str, str]] = field(default_factory=dict)
+    android_build_status: str = "BLOCKED"
+    web_build_status: str = "BLOCKED"
     flutter_analyze_errors: int = 0
+    flutter_analyze_warnings: int = 0
     flutter_test_failures: int = 0
+    functions_test_failures: int = 0
     build_failures: int = 0
     malformed_reports: list[str] = field(default_factory=list)
     missing_security_reports: list[str] = field(default_factory=list)
@@ -171,43 +191,39 @@ def _fmt_duration_ms(ms: int | float | None) -> str:
     return f"{sec:.2f}s"
 
 
-def _classify_flutter_test(suite_path: str, test_name: str) -> str:
-    lower_suite = suite_path.lower()
-    lower_name = test_name.lower()
+def parse_flutter_tests(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+    ndjson_path = reports_dir / "flutter_test_machine.ndjson"
+    status_meta = _read_json(reports_dir / "flutter_test_status.json")
+    total_dur = str((status_meta or {}).get("duration", "N/A"))
 
-    if "osm_places_service_test.dart" in lower_suite or "osm" in lower_name:
-        return "API Testing"
-    if "responsive_layout_test.dart" in lower_suite:
-        if "breakpoint" in lower_name or "width" in lower_name:
-            return "Compatibility Testing"
-        return "UIUX Testing"
-    if "staff authorization" in lower_name or "unauthorized" in lower_name:
-        return "Security Testing"
-    if "semantics" in lower_name or "accessibility" in lower_name:
-        return "Accessibility Testing"
-    if "database" in lower_name or "firestore" in lower_name or "repository" in lower_name or "cartitems" in lower_name:
-        return "Database Testing"
-    if "uiux" in lower_name or "overflow" in lower_name or "wallet" in lower_name or "profile" in lower_name:
-        return "UIUX Testing"
-    if "regression" in lower_name:
-        return "Regression Testing"
-    return "Functional Testing"
-
-
-def parse_flutter_machine_tests(
-    ndjson_path: Path, report: ReportData, default_ts: str
-) -> None:
     if not ndjson_path.exists():
-        report.records_by_sheet["Functional Testing"].append(
-            TestRecord(
-                sheet="Functional Testing",
-                test_id="FUNC-000",
-                name="Flutter automated test suite execution",
+        report.records_by_sheet["Flutter Tests"].append(
+            CheckRecord(
+                sheet="Flutter Tests",
+                test_id="FLT-000",
+                name="Flutter unit and widget test suite",
                 status="BLOCKED",
                 duration="0.00s",
                 timestamp=default_ts,
-                notes=f"Test report not found at {ndjson_path.name}.",
-                source="flutter test --machine",
+                notes=f"Machine test output missing ({ndjson_path.name}).",
+                source="flutter test --no-pub --machine",
+            )
+        )
+        report.suite_statuses["Flutter unit and widget tests"] = {
+            "status": "BLOCKED",
+            "duration": "0.00s",
+            "notes": "flutter_test_machine.ndjson not found.",
+        }
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                category="Flutter Tests",
+                severity="HIGH",
+                status="BLOCKED",
+                source="flutter test",
+                location="test/",
+                summary="Flutter test execution output missing",
+                details="flutter_test_machine.ndjson was not generated.",
             )
         )
         return
@@ -257,11 +273,11 @@ def parse_flutter_machine_tests(
 
             counter += 1
             suite_path = suites.get(info.get("suiteID"), "")
-            sheet = _classify_flutter_test(suite_path, name)
+            suite_file = Path(suite_path).name or "test/"
             skipped = bool(event.get("skipped", False))
 
             if skipped:
-                status = "SKIP"
+                status = "SKIPPED"
             elif raw_result == "success":
                 status = "PASS"
             else:
@@ -270,67 +286,272 @@ def parse_flutter_machine_tests(
 
             duration_ms = (event.get("time", 0) or 0) - (info.get("start_time", 0) or 0)
             err_notes = " | ".join(errors_by_test.get(tid, []))
-            notes = err_notes if err_notes else f"Suite: {Path(suite_path).name or 'unknown'}"
+            notes = err_notes if err_notes else f"Suite: {suite_file}"
 
-            test_id = f"FT-{counter:03d}"
-            report.records_by_sheet[sheet].append(
-                TestRecord(
-                    sheet=sheet,
-                    test_id=test_id,
+            report.records_by_sheet["Flutter Tests"].append(
+                CheckRecord(
+                    sheet="Flutter Tests",
+                    test_id=f"FLT-{counter:03d}",
                     name=name,
                     status=status,
                     duration=_fmt_duration_ms(duration_ms),
                     timestamp=default_ts,
                     notes=notes,
                     source="flutter test --machine",
+                    location_or_pkg=suite_file,
                 )
             )
-
             if status == "FAIL":
-                report.defects.append(
-                    DefectRecord(
-                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                        category=sheet,
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                        category="Flutter Tests",
                         severity="HIGH",
-                        source="flutter test",
-                        location=Path(suite_path).name or "test/",
-                        summary=f"Failed test: {name}",
                         status="OPEN",
-                        details=err_notes[:500] or "Assertion failure",
+                        source="flutter test",
+                        location=suite_file,
+                        summary=f"Failed Flutter test: {name}",
+                        details=err_notes[:500] or "Assertion/runtime failure",
                     )
                 )
 
     if counter == 0:
-        report.records_by_sheet["Functional Testing"].append(
-            TestRecord(
-                sheet="Functional Testing",
-                test_id="FUNC-000",
-                name="Flutter test output contained zero executed tests",
+        report.records_by_sheet["Flutter Tests"].append(
+            CheckRecord(
+                sheet="Flutter Tests",
+                test_id="FLT-000",
+                name="Flutter automated test execution (0 executed)",
                 status="BLOCKED",
                 duration="0.00s",
                 timestamp=default_ts,
-                notes="flutter test --machine produced no testDone records.",
+                notes="flutter test --machine emitted no testDone cases.",
                 source="flutter test --machine",
+            )
+        )
+        report.suite_statuses["Flutter unit and widget tests"] = {
+            "status": "BLOCKED",
+            "duration": "0.00s",
+            "notes": "No testDone records found.",
+        }
+    else:
+        passed_cnt = sum(1 for r in report.records_by_sheet["Flutter Tests"] if r.status == "PASS")
+        skip_cnt = sum(1 for r in report.records_by_sheet["Flutter Tests"] if r.status == "SKIPPED")
+        suite_stat = "FAIL" if report.flutter_test_failures > 0 else "PASS"
+        report.suite_statuses["Flutter unit and widget tests"] = {
+            "status": suite_stat,
+            "duration": total_dur,
+            "notes": f"{passed_cnt} passed, {report.flutter_test_failures} failed, {skip_cnt} skipped.",
+        }
+
+
+def parse_node_functions_tests(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+    fn_report, fn_err = _read_json_strict(reports_dir / "functions_test_report.json")
+    fn_status = _read_json(reports_dir / "functions_test_status.json")
+
+    if isinstance(fn_report, dict) and isinstance(fn_report.get("cases"), list) and fn_report["cases"]:
+        cases = fn_report["cases"]
+        for idx, item in enumerate(cases, start=1):
+            if not isinstance(item, dict):
+                continue
+            stat = normalize_status(item.get("status"), "BLOCKED")
+            dur_ms = item.get("duration_ms")
+            dur_str = _fmt_duration_ms(dur_ms) if dur_ms is not None else str(item.get("duration", "0.00s"))
+            if stat == "FAIL":
+                report.functions_test_failures += 1
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                        category="Node Functions Tests",
+                        severity="HIGH",
+                        status="OPEN",
+                        source="node --test",
+                        location="functions/",
+                        summary=f"Node Functions failure: {item.get('name', 'check')}",
+                        details=str(item.get("notes", ""))[:500],
+                    )
+                )
+            report.records_by_sheet["Node Functions Tests"].append(
+                CheckRecord(
+                    sheet="Node Functions Tests",
+                    test_id=str(item.get("id", f"FN-{idx:03d}")),
+                    name=str(item.get("name", f"Node check #{idx}")),
+                    status=stat,
+                    duration=dur_str,
+                    timestamp=str(item.get("timestamp", default_ts)),
+                    notes=str(item.get("notes", "")),
+                    source=str(item.get("source", "node --test")),
+                )
+            )
+        overall = normalize_status(fn_report.get("status"), "FAIL" if report.functions_test_failures else "PASS")
+        report.suite_statuses["Firebase Functions Node.js tests"] = {
+            "status": overall,
+            "duration": str(fn_report.get("duration", (fn_status or {}).get("duration", "0.00s"))),
+            "notes": f"{len(cases)} checks ({fn_report.get('passed', 0)} passed, {report.functions_test_failures} failed).",
+        }
+        return
+
+    if isinstance(fn_status, dict):
+        stat = normalize_status(fn_status.get("status"), "BLOCKED")
+        if stat == "FAIL":
+            report.functions_test_failures += 1
+        report.records_by_sheet["Node Functions Tests"].append(
+            CheckRecord(
+                sheet="Node Functions Tests",
+                test_id="FN-001",
+                name="Firebase Functions syntax check & unit tests",
+                status=stat,
+                duration=str(fn_status.get("duration", "0.00s")),
+                timestamp=default_ts,
+                notes=str(fn_status.get("notes", "")),
+                source="node --test functions/test_functions.js",
+            )
+        )
+        report.suite_statuses["Firebase Functions Node.js tests"] = {
+            "status": stat,
+            "duration": str(fn_status.get("duration", "0.00s")),
+            "notes": str(fn_status.get("notes", "")),
+        }
+        return
+
+    report.records_by_sheet["Node Functions Tests"].append(
+        CheckRecord(
+            sheet="Node Functions Tests",
+            test_id="FN-000",
+            name="Firebase Functions Node.js tests",
+            status="BLOCKED",
+            duration="0.00s",
+            timestamp=default_ts,
+            notes="functions_test_report.json and functions_test_status.json not found.",
+            source="node --test",
+        )
+    )
+    report.suite_statuses["Firebase Functions Node.js tests"] = {
+        "status": "BLOCKED",
+        "duration": "0.00s",
+        "notes": "Node Functions test output not present.",
+    }
+
+
+def _parse_external_suite(
+    reports_dir: Path,
+    report: ReportData,
+    default_ts: str,
+    *,
+    sheet_name: str,
+    suite_label: str,
+    report_filename: str,
+    status_filename: str,
+    default_id: str,
+    default_name: str,
+    default_status: str,
+    default_notes: str,
+    default_source: str,
+) -> None:
+    rep_json = _read_json(reports_dir / report_filename)
+    stat_json = _read_json(reports_dir / status_filename)
+
+    if isinstance(rep_json, dict) and isinstance(rep_json.get("cases"), list) and rep_json["cases"]:
+        fail_cnt = 0
+        for idx, item in enumerate(rep_json["cases"], start=1):
+            if not isinstance(item, dict):
+                continue
+            stat = normalize_status(item.get("status"), default_status)
+            if stat == "FAIL":
+                fail_cnt += 1
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                        category=sheet_name,
+                        severity="HIGH",
+                        status="OPEN",
+                        source=default_source,
+                        location=suite_label,
+                        summary=f"{sheet_name} failure: {item.get('name', 'check')}",
+                        details=str(item.get("notes", ""))[:500],
+                    )
+                )
+            report.records_by_sheet[sheet_name].append(
+                CheckRecord(
+                    sheet=sheet_name,
+                    test_id=str(item.get("id", f"{default_id}-{idx}")),
+                    name=str(item.get("name", f"{suite_label} #{idx}")),
+                    status=stat,
+                    duration=str(item.get("duration", "0.00s")),
+                    timestamp=str(item.get("timestamp", default_ts)),
+                    notes=str(item.get("notes", "")),
+                    source=str(item.get("source", default_source)),
+                )
+            )
+        overall = normalize_status(rep_json.get("status"), "FAIL" if fail_cnt else "PASS")
+        report.suite_statuses[suite_label] = {
+            "status": overall,
+            "duration": str(rep_json.get("duration", "0.00s")),
+            "notes": f"{len(rep_json['cases'])} checks executed ({fail_cnt} failed).",
+        }
+        return
+
+    meta = stat_json if isinstance(stat_json, dict) else {}
+    stat = normalize_status(meta.get("status"), default_status)
+    dur = str(meta.get("duration", "0.00s"))
+    notes = str(meta.get("notes") or default_notes)
+    name = str(meta.get("name") or default_name)
+
+    report.records_by_sheet[sheet_name].append(
+        CheckRecord(
+            sheet=sheet_name,
+            test_id=default_id,
+            name=name,
+            status=stat,
+            duration=dur,
+            timestamp=default_ts,
+            notes=notes,
+            source=str(meta.get("source") or default_source),
+        )
+    )
+    report.suite_statuses[suite_label] = {
+        "status": stat,
+        "duration": dur,
+        "notes": notes,
+    }
+    if stat in ("FAIL", "BLOCKED", "NOT CONFIGURED", "NOT AVAILABLE"):
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                category=sheet_name,
+                severity="MEDIUM" if stat == "FAIL" else "INFO",
+                status="OPEN" if stat == "FAIL" else stat,
+                source=default_source,
+                location=suite_label,
+                summary=f"{suite_label}: {stat}",
+                details=notes,
             )
         )
 
 
-def parse_flutter_analyze(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+def parse_security_and_static(reports_dir: Path, repo_root: Path, report: ReportData, default_ts: str) -> None:
+    # 1. Flutter Static Analyzer -> Security Tests + Build Verification + Suite Status
     analyze_txt = reports_dir / "flutter_analyze.txt"
-    format_status = _read_json(reports_dir / "dart_format_status.json")
+    analyze_meta = _read_json(reports_dir / "flutter_analyze_status.json")
+    analyze_dur = str((analyze_meta or {}).get("duration", "N/A"))
 
     if not analyze_txt.exists():
         report.missing_security_reports.append("flutter_analyze.txt")
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="SAST-ANALYZE",
-                name="Flutter static analyzer (flutter analyze)",
-                status="FAIL",
+        report.suite_statuses["Flutter static analysis"] = {
+            "status": "BLOCKED",
+            "duration": "0.00s",
+            "notes": "flutter_analyze.txt not found.",
+        }
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-ANALYZE",
+                name="Flutter static analyzer (flutter analyze --no-pub)",
+                status="BLOCKED",
                 duration="0.00s",
                 timestamp=default_ts,
-                notes="flutter_analyze.txt not found.",
-                source="flutter analyze",
+                notes="flutter_analyze.txt missing.",
+                source="flutter analyze --no-pub",
+                severity="HIGH",
             )
         )
     else:
@@ -343,447 +564,377 @@ def parse_flutter_analyze(reports_dir: Path, report: ReportData, default_ts: str
         errors = [ln for ln in issue_lines if ln.lower().startswith("error")]
         warnings = [ln for ln in issue_lines if not ln.lower().startswith("error")]
         report.flutter_analyze_errors = len(errors)
-
-        status = "FAIL" if (errors or warnings) else "PASS"
-        notes = (
-            "No issues found."
-            if not issue_lines
-            else f"{len(errors)} error(s), {len(warnings)} warning/info issue(s)."
-        )
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="SAST-ANALYZE",
+        report.flutter_analyze_warnings = len(warnings)
+        stat = "FAIL" if (errors or warnings) else "PASS"
+        notes = "No analyzer issues found." if not issue_lines else f"{len(errors)} error(s), {len(warnings)} warning/info issue(s)."
+        report.suite_statuses["Flutter static analysis"] = {
+            "status": stat,
+            "duration": analyze_dur,
+            "notes": notes,
+        }
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-ANALYZE",
                 name="Flutter static analyzer (flutter analyze --no-pub)",
-                status=status,
-                duration="N/A",
+                status=stat,
+                duration=analyze_dur,
                 timestamp=default_ts,
                 notes=notes,
-                source="flutter analyze",
+                source="flutter analyze --no-pub",
+                severity="NONE" if stat == "PASS" else ("HIGH" if errors else "LOW"),
             )
         )
         for line in issue_lines[:50]:
             sev = "HIGH" if line.lower().startswith("error") else "LOW"
-            if line.lower().startswith("error"):
-                report.security.bump("HIGH")
-            else:
-                report.security.bump("LOW")
-            report.defects.append(
-                DefectRecord(
-                    defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                    category="SAST / Static Analysis",
+            report.security.bump(sev)
+            report.issues.append(
+                IssueRecord(
+                    issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                    category="Static Analysis",
                     severity=sev,
+                    status="OPEN",
                     source="flutter analyze",
                     location="lib/ or test/",
                     summary=line[:140],
-                    status="OPEN",
                     details=line,
                 )
             )
 
-    if format_status is not None:
-        fmt_ok = format_status.get("status") == "PASS"
-        report.records_by_sheet["Regression Testing"].append(
-            TestRecord(
-                sheet="Regression Testing",
-                test_id="QA-FORMAT",
-                name="Dart formatting & quality check",
-                status="PASS" if fmt_ok else "FAIL",
-                duration=str(format_status.get("duration", "N/A")),
-                timestamp=default_ts,
-                notes=str(format_status.get("notes", "")),
-                source="dart format",
-            )
-        )
-        if not fmt_ok:
-            report.defects.append(
-                DefectRecord(
-                    defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                    category="Code Quality / Formatting",
-                    severity="LOW",
-                    source="dart format",
-                    location="lib/ or test/",
-                    summary="Dart formatting differences detected",
-                    status="OPEN",
-                    details=str(
-                        format_status.get(
-                            "notes", "Run dart format lib test to align formatting."
-                        )
-                    ),
-                )
-            )
-
-
-def parse_semgrep(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+    # 2. Semgrep SAST
     semgrep_json, semgrep_err = _read_json_strict(reports_dir / "semgrep.json")
     semgrep_meta = _read_json(reports_dir / "semgrep_status.json")
+    sg_dur = str((semgrep_meta or {}).get("duration", "0.00s"))
 
     if semgrep_err == "missing":
-        reason = (
-            (semgrep_meta or {}).get("notes")
-            or "Semgrep tool did not execute or semgrep.json is missing."
-        )
+        reason = (semgrep_meta or {}).get("notes") or "Semgrep CLI did not execute or semgrep.json missing."
         report.missing_security_reports.append("semgrep.json")
         report.security.sast_status = "BLOCKED"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="SAST-SEMGREP",
-                name="Semgrep SAST security scan",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-SAST",
+                name="Semgrep SAST security rules & custom SmartQueue rules",
                 status="BLOCKED",
-                duration="0.00s",
+                duration=sg_dur,
                 timestamp=default_ts,
                 notes=str(reason),
                 source="Semgrep",
+                severity="INFO",
             )
         )
-        return
-
-    if semgrep_err == "malformed" or not isinstance(semgrep_json, dict) or not isinstance(semgrep_json.get("results"), list):
+    elif semgrep_err == "malformed" or not isinstance(semgrep_json, dict) or not isinstance(semgrep_json.get("results"), list):
         report.malformed_reports.append("semgrep.json")
         report.security.sast_status = "FAIL"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="SAST-SEMGREP",
-                name="Semgrep SAST security scan",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-SAST",
+                name="Semgrep SAST security rules",
                 status="FAIL",
-                duration="0.00s",
+                duration=sg_dur,
                 timestamp=default_ts,
-                notes="semgrep.json is malformed or missing valid results schema.",
+                notes="semgrep.json is malformed JSON or missing results list.",
                 source="Semgrep",
+                severity="HIGH",
             )
         )
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
                 category="SAST / Semgrep",
                 severity="HIGH",
+                status="OPEN",
                 source="Semgrep",
                 location="reports/semgrep.json",
-                summary="Malformed Semgrep SAST report",
-                status="OPEN",
-                details="Semgrep output could not be parsed as valid JSON with a results array.",
+                summary="Malformed Semgrep JSON report",
+                details="Could not parse Semgrep output schema.",
             )
         )
-        return
-
-    results = semgrep_json.get("results", []) or []
-    scan_errors = semgrep_json.get("errors", []) or []
-
-    if not results and not scan_errors:
-        report.security.sast_status = "PASS"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="SAST-SEMGREP",
-                name="Semgrep SAST ruleset & custom SmartQueue rules",
-                status="PASS",
-                duration=str((semgrep_meta or {}).get("duration", "N/A")),
-                timestamp=default_ts,
-                notes="0 security findings detected.",
-                source="Semgrep",
+    else:
+        results = semgrep_json.get("results", []) or []
+        scan_errors = semgrep_json.get("errors", []) or []
+        if not results and not scan_errors:
+            report.security.sast_status = "PASS"
+            report.records_by_sheet["Security Tests"].append(
+                CheckRecord(
+                    sheet="Security Tests",
+                    test_id="SEC-SAST",
+                    name="Semgrep SAST security scan",
+                    status="PASS",
+                    duration=sg_dur,
+                    timestamp=default_ts,
+                    notes="0 Semgrep security findings detected.",
+                    source="Semgrep",
+                    severity="NONE",
+                )
             )
-        )
-        return
-
-    has_high_or_crit = False
-    seen_semgrep: set[tuple[str, str, int]] = set()
-    idx = 0
-    for finding in results:
-        if not isinstance(finding, dict):
-            continue
-        extra = finding.get("extra", {}) or {}
-        raw_sev = str(extra.get("severity", "WARNING")).upper()
-        check_id = str(finding.get("check_id", "semgrep-rule"))
-        path = str(finding.get("path", ""))
-        line = int((finding.get("start") or {}).get("line", 0) or 0)
-        dedup_key = (check_id, path, line)
-        if dedup_key in seen_semgrep:
-            continue
-        seen_semgrep.add(dedup_key)
-        idx += 1
-
-        cwe = str((extra.get("metadata") or {}).get("cwe", ""))
-        if raw_sev == "ERROR":
-            sev = "CRITICAL" if ("open-allow-all" in check_id or "secret" in check_id or "CWE-798" in cwe) else "HIGH"
-            has_high_or_crit = True
-        elif raw_sev == "WARNING":
-            sev = "MEDIUM"
         else:
-            sev = "LOW"
+            has_high_crit = False
+            seen_sg: set[tuple[str, str, int]] = set()
+            idx = 0
+            for finding in results:
+                if not isinstance(finding, dict):
+                    continue
+                extra = finding.get("extra", {}) or {}
+                raw_sev = str(extra.get("severity", "WARNING")).upper()
+                check_id = str(finding.get("check_id", "semgrep-rule"))
+                path = str(finding.get("path", ""))
+                line = int((finding.get("start") or {}).get("line", 0) or 0)
+                if (check_id, path, line) in seen_sg:
+                    continue
+                seen_sg.add((check_id, path, line))
+                idx += 1
+                cwe = str((extra.get("metadata") or {}).get("cwe", ""))
+                if raw_sev == "ERROR":
+                    sev = "CRITICAL" if ("open-allow-all" in check_id or "secret" in check_id or "CWE-798" in cwe) else "HIGH"
+                    has_high_crit = True
+                elif raw_sev == "WARNING":
+                    sev = "MEDIUM"
+                else:
+                    sev = "LOW"
+                report.security.bump(sev)
+                msg = str(extra.get("message", ""))
+                report.records_by_sheet["Security Tests"].append(
+                    CheckRecord(
+                        sheet="Security Tests",
+                        test_id=f"SEC-SAST-{idx:03d}",
+                        name=f"Semgrep: {check_id}",
+                        status="FAIL" if sev in ("CRITICAL", "HIGH") else "PASS",
+                        duration="N/A",
+                        timestamp=default_ts,
+                        notes=f"{path}:{line} - {msg[:180]}",
+                        source="Semgrep",
+                        severity=sev,
+                        location_or_pkg=f"{path}:{line}",
+                    )
+                )
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                        category="SAST / Semgrep",
+                        severity=sev,
+                        status="OPEN",
+                        source="Semgrep",
+                        location=f"{path}:{line}",
+                        summary=check_id,
+                        details=msg[:500],
+                    )
+                )
+            report.security.sast_status = "FAIL" if has_high_crit else "PASS"
 
-        report.security.bump(sev)
-        msg = str(extra.get("message", ""))
-
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id=f"SAST-{idx:03d}",
-                name=f"Semgrep: {check_id}",
-                status="FAIL" if sev in ("CRITICAL", "HIGH") else "PASS",
-                duration="N/A",
-                timestamp=default_ts,
-                notes=f"[{sev}] {path}:{line} - {msg[:180]}",
-                source="Semgrep",
-            )
-        )
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                category="SAST / Semgrep",
-                severity=sev,
-                source="Semgrep",
-                location=f"{path}:{line}",
-                summary=check_id,
-                status="OPEN",
-                details=msg[:500],
-            )
-        )
-
-    report.security.sast_status = "FAIL" if has_high_or_crit else "PASS"
-
-
-def parse_gitleaks(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+    # 3. Gitleaks Secret Scanning
     gitleaks_json, gitleaks_err = _read_json_strict(reports_dir / "gitleaks.json")
     gitleaks_meta = _read_json(reports_dir / "gitleaks_status.json")
+    gl_dur = str((gitleaks_meta or {}).get("duration", "0.00s"))
 
     if gitleaks_err == "missing":
-        reason = (
-            (gitleaks_meta or {}).get("notes")
-            or "Gitleaks did not run or gitleaks.json is missing."
-        )
+        reason = (gitleaks_meta or {}).get("notes") or "Gitleaks did not run or gitleaks.json missing."
         report.missing_security_reports.append("gitleaks.json")
         report.security.gitleaks_status = "BLOCKED"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
                 test_id="SEC-GITLEAKS",
-                name="Gitleaks repository secret scan",
+                name="Gitleaks full-history secret scan",
                 status="BLOCKED",
-                duration="0.00s",
+                duration=gl_dur,
                 timestamp=default_ts,
                 notes=str(reason),
                 source="Gitleaks",
+                severity="INFO",
             )
         )
-        return
-
-    if gitleaks_err == "malformed" or not isinstance(gitleaks_json, list):
+    elif gitleaks_err == "malformed" or not isinstance(gitleaks_json, list):
         report.malformed_reports.append("gitleaks.json")
         report.security.gitleaks_status = "FAIL"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
                 test_id="SEC-GITLEAKS",
-                name="Gitleaks repository secret scan",
+                name="Gitleaks full-history secret scan",
                 status="FAIL",
-                duration="0.00s",
+                duration=gl_dur,
                 timestamp=default_ts,
-                notes="gitleaks.json is malformed or does not contain a JSON array.",
+                notes="gitleaks.json malformed.",
                 source="Gitleaks",
+                severity="HIGH",
             )
         )
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
                 category="Secret Scanning",
                 severity="HIGH",
+                status="OPEN",
                 source="Gitleaks",
                 location="reports/gitleaks.json",
                 summary="Malformed Gitleaks JSON report",
-                status="OPEN",
-                details="Gitleaks report could not be parsed as a JSON findings list.",
+                details="Gitleaks output could not be parsed.",
             )
         )
-        return
-
-    findings = gitleaks_json
-    if not findings:
+    elif not gitleaks_json:
         report.security.gitleaks_status = "PASS"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
                 test_id="SEC-GITLEAKS",
-                name="Gitleaks repository secret scan",
+                name="Gitleaks full-history secret scan",
                 status="PASS",
-                duration=str((gitleaks_meta or {}).get("duration", "N/A")),
+                duration=gl_dur,
                 timestamp=default_ts,
-                notes="0 leaked secrets detected.",
+                notes="0 leaked secrets detected across repository history.",
                 source="Gitleaks",
+                severity="NONE",
             )
         )
-        return
-
-    report.security.gitleaks_status = "FAIL"
-    seen_secrets: set[tuple[str, str, int, str]] = set()
-    idx = 0
-    for hit in findings:
-        if not isinstance(hit, dict):
-            continue
-        rule_id = str(hit.get("RuleID", "secret-rule"))
-        file_path = str(hit.get("File", ""))
-        line = int(hit.get("StartLine", 0) or 0)
-        fingerprint = str(hit.get("Fingerprint", ""))
-        dedup_key = (rule_id, file_path, line, fingerprint)
-        if dedup_key in seen_secrets:
-            continue
-        seen_secrets.add(dedup_key)
-        idx += 1
-
-        # Count secret alerts once in `secrets` (without double-counting into `critical`).
-        report.security.secrets += 1
-        desc = str(hit.get("Description", "Potential secret detected"))
-        # Redact raw secret material before writing to any report.
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id=f"SEC-GL-{idx:03d}",
-                name=f"Secret Alert: {rule_id}",
-                status="FAIL",
-                duration="N/A",
-                timestamp=default_ts,
-                notes=f"[SECRET] {file_path}:{line} - {desc} (value redacted)",
-                source="Gitleaks",
+    else:
+        report.security.gitleaks_status = "FAIL"
+        seen_gl: set[tuple[str, str, int, str]] = set()
+        for idx, hit in enumerate(gitleaks_json, start=1):
+            if not isinstance(hit, dict):
+                continue
+            rule_id = str(hit.get("RuleID", "secret-rule"))
+            fpath = str(hit.get("File", ""))
+            line = int(hit.get("StartLine", 0) or 0)
+            fp = str(hit.get("Fingerprint", ""))
+            key = (rule_id, fpath, line, fp)
+            if key in seen_gl:
+                continue
+            seen_gl.add(key)
+            report.security.secrets += 1
+            desc = str(hit.get("Description", "Potential secret"))
+            report.records_by_sheet["Security Tests"].append(
+                CheckRecord(
+                    sheet="Security Tests",
+                    test_id=f"SEC-GL-{len(seen_gl):03d}",
+                    name=f"Gitleaks secret alert: {rule_id}",
+                    status="FAIL",
+                    duration="N/A",
+                    timestamp=default_ts,
+                    notes=f"{fpath}:{line} - {desc} (secret value redacted)",
+                    source="Gitleaks",
+                    severity="CRITICAL",
+                    location_or_pkg=f"{fpath}:{line}",
+                )
             )
-        )
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                category="Secret Scanning",
-                severity="CRITICAL",
-                source="Gitleaks",
-                location=f"{file_path}:{line}",
-                summary=f"Secret rule triggered: {rule_id}",
-                status="OPEN",
-                details=f"{desc}. Secret value intentionally redacted.",
+            report.issues.append(
+                IssueRecord(
+                    issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                    category="Secret Scanning",
+                    severity="CRITICAL",
+                    status="OPEN",
+                    source="Gitleaks",
+                    location=f"{fpath}:{line}",
+                    summary=f"Secret rule triggered: {rule_id}",
+                    details=f"{desc}. Raw secret intentionally redacted.",
+                )
             )
-        )
 
-
-def parse_trivy_and_dependencies(
-    reports_dir: Path, repo_root: Path, report: ReportData, default_ts: str
-) -> None:
+    # 4. Trivy Vulnerability, Misconfig & License Scan
     trivy_json, trivy_err = _read_json_strict(reports_dir / "trivy_fs.json")
     trivy_meta = _read_json(reports_dir / "trivy_status.json")
+    tv_dur = str((trivy_meta or {}).get("duration", "0.00s"))
 
     if trivy_err == "missing":
-        reason = (
-            (trivy_meta or {}).get("notes")
-            or "Trivy scanner did not run or trivy_fs.json is missing."
-        )
+        reason = (trivy_meta or {}).get("notes") or "Trivy CLI did not run or trivy_fs.json missing."
         report.missing_security_reports.append("trivy_fs.json")
         report.security.trivy_status = "BLOCKED"
-        report.records_by_sheet["Dependency Testing"].append(
-            TestRecord(
-                sheet="Dependency Testing",
-                test_id="DEP-TRIVY",
-                name="Trivy filesystem & dependency vulnerability scan",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-TRIVY",
+                name="Trivy filesystem vulnerability, misconfig & license scan",
                 status="BLOCKED",
-                duration="0.00s",
+                duration=tv_dur,
                 timestamp=default_ts,
                 notes=str(reason),
                 source="Trivy",
-                severity="UNKNOWN",
+                severity="INFO",
             )
         )
     elif trivy_err == "malformed" or not isinstance(trivy_json, dict) or not isinstance(trivy_json.get("Results"), list):
         report.malformed_reports.append("trivy_fs.json")
         report.security.trivy_status = "FAIL"
-        report.records_by_sheet["Dependency Testing"].append(
-            TestRecord(
-                sheet="Dependency Testing",
-                test_id="DEP-TRIVY",
-                name="Trivy filesystem & dependency vulnerability scan",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-TRIVY",
+                name="Trivy filesystem vulnerability scan",
                 status="FAIL",
-                duration="0.00s",
+                duration=tv_dur,
                 timestamp=default_ts,
-                notes="trivy_fs.json is malformed or missing valid Results schema.",
+                notes="trivy_fs.json malformed JSON.",
                 source="Trivy",
                 severity="HIGH",
             )
         )
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                category="Dependency Vulnerability",
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                category="Dependency Security",
                 severity="HIGH",
+                status="OPEN",
                 source="Trivy",
                 location="reports/trivy_fs.json",
                 summary="Malformed Trivy filesystem report",
-                status="OPEN",
-                details="Trivy report could not be parsed as valid JSON with a Results array.",
+                details="Trivy JSON missing valid Results schema.",
             )
         )
     else:
         vuln_count = 0
-        misconf_count = 0
-        has_high_or_crit = False
-        license_by_pkg: dict[str, str] = {}
+        mis_count = 0
+        has_high_crit = False
         seen_vulns: set[tuple[str, str, str, str]] = set()
-        seen_misconfs: set[tuple[str, str, str]] = set()
-        seen_trivy_secrets: set[tuple[str, str, int]] = set()
+        seen_mis: set[tuple[str, str, str]] = set()
+        seen_sec: set[tuple[str, str, int]] = set()
 
         for target in trivy_json.get("Results", []) or []:
             if not isinstance(target, dict):
                 continue
             target_name = str(target.get("Target", ""))
-            for lic in target.get("Licenses", []) or []:
-                if not isinstance(lic, dict):
-                    continue
-                pkg = str(lic.get("PkgName", ""))
-                if pkg:
-                    license_by_pkg[pkg] = str(lic.get("Name", ""))
-
             for vuln in target.get("Vulnerabilities", []) or []:
                 if not isinstance(vuln, dict):
                     continue
                 pkg = str(vuln.get("PkgName", ""))
                 inst = str(vuln.get("InstalledVersion", ""))
                 vid = str(vuln.get("VulnerabilityID", "CVE"))
-                vkey = (target_name, vid, pkg, inst)
-                if vkey in seen_vulns:
+                if (target_name, vid, pkg, inst) in seen_vulns:
                     continue
-                seen_vulns.add(vkey)
-
+                seen_vulns.add((target_name, vid, pkg, inst))
                 vuln_count += 1
                 sev = str(vuln.get("Severity", "LOW")).upper()
                 report.security.bump(sev)
                 if sev in ("CRITICAL", "HIGH"):
-                    has_high_or_crit = True
-
+                    has_high_crit = True
                 fixed = str(vuln.get("FixedVersion", "Not available"))
                 title = str(vuln.get("Title", ""))
-                lic_name = license_by_pkg.get(pkg, "See pub.dev/npm")
-
-                report.records_by_sheet["Dependency Testing"].append(
-                    TestRecord(
-                        sheet="Dependency Testing",
-                        test_id=f"DEP-{vuln_count:03d}",
+                report.records_by_sheet["Security Tests"].append(
+                    CheckRecord(
+                        sheet="Security Tests",
+                        test_id=f"SEC-CVE-{vuln_count:03d}",
                         name=f"{vid}: {pkg}",
                         status="FAIL" if sev in ("CRITICAL", "HIGH") else "PASS",
                         duration="N/A",
                         timestamp=default_ts,
-                        notes=title[:200] or f"Vulnerability in {pkg}",
+                        notes=title[:180] or f"Vulnerability in {pkg}",
                         source="Trivy",
                         severity=sev,
-                        package=pkg,
+                        location_or_pkg=target_name,
                         installed_version=inst,
                         fixed_version=fixed,
-                        license_name=lic_name,
                     )
                 )
-
-                report.defects.append(
-                    DefectRecord(
-                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
                         category="Dependency Vulnerability",
                         severity=sev,
+                        status="OPEN",
                         source="Trivy",
                         location=f"{pkg}@{inst}",
                         summary=vid,
-                        status="OPEN",
-                        details=f"{title} | Recommended fixed version: {fixed}",
+                        details=f"{title} | Fixed version: {fixed}",
                     )
                 )
 
@@ -791,39 +942,38 @@ def parse_trivy_and_dependencies(
                 if not isinstance(mis, dict):
                     continue
                 mid = str(mis.get("ID", "TRIVY-MISCONF"))
-                title = str(mis.get("Title", "Misconfiguration detected"))
-                mkey = (target_name, mid, title)
-                if mkey in seen_misconfs:
+                title = str(mis.get("Title", "Misconfiguration"))
+                if (target_name, mid, title) in seen_mis:
                     continue
-                seen_misconfs.add(mkey)
-
-                misconf_count += 1
+                seen_mis.add((target_name, mid, title))
+                mis_count += 1
                 sev = str(mis.get("Severity", "MEDIUM")).upper()
                 report.security.bump(sev)
                 if sev in ("CRITICAL", "HIGH"):
-                    has_high_or_crit = True
-
-                report.records_by_sheet["Security Testing"].append(
-                    TestRecord(
-                        sheet="Security Testing",
-                        test_id=f"MISCONF-{misconf_count:03d}",
+                    has_high_crit = True
+                report.records_by_sheet["Security Tests"].append(
+                    CheckRecord(
+                        sheet="Security Tests",
+                        test_id=f"SEC-MIS-{mis_count:03d}",
                         name=f"{mid}: {title[:100]}",
                         status="FAIL" if sev in ("CRITICAL", "HIGH") else "PASS",
                         duration="N/A",
                         timestamp=default_ts,
-                        notes=f"[{sev}] {target_name} - {str(mis.get('Description', title))[:180]}",
+                        notes=f"{target_name}: {str(mis.get('Description', title))[:160]}",
                         source="Trivy",
+                        severity=sev,
+                        location_or_pkg=target_name,
                     )
                 )
-                report.defects.append(
-                    DefectRecord(
-                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
                         category="Misconfiguration",
                         severity=sev,
+                        status="OPEN",
                         source="Trivy",
                         location=target_name or "repo",
                         summary=mid,
-                        status="OPEN",
                         details=str(mis.get("Resolution", title))[:500],
                     )
                 )
@@ -833,325 +983,325 @@ def parse_trivy_and_dependencies(
                     continue
                 srule = str(sec.get("RuleID", "trivy-secret"))
                 sline = int(sec.get("StartLine", 0) or 0)
-                skey = (target_name, srule, sline)
-                if skey in seen_trivy_secrets:
+                if (target_name, srule, sline) in seen_sec:
                     continue
-                seen_trivy_secrets.add(skey)
-                has_high_or_crit = True
+                seen_sec.add((target_name, srule, sline))
+                has_high_crit = True
                 report.security.secrets += 1
-                report.defects.append(
-                    DefectRecord(
-                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
+                report.issues.append(
+                    IssueRecord(
+                        issue_id=f"ISS-{len(report.issues) + 1:03d}",
                         category="Secret Scanning",
                         severity="CRITICAL",
+                        status="OPEN",
                         source="Trivy",
                         location=f"{target_name}:{sline}",
-                        summary=f"Trivy secret rule triggered: {srule}",
-                        status="OPEN",
+                        summary=f"Trivy secret alert: {srule}",
                         details="Secret value intentionally redacted.",
                     )
                 )
 
-        report.security.trivy_status = "FAIL" if has_high_or_crit else "PASS"
-        if vuln_count == 0 and misconf_count == 0 and not seen_trivy_secrets:
-            report.records_by_sheet["Dependency Testing"].append(
-                TestRecord(
-                    sheet="Dependency Testing",
-                    test_id="DEP-TRIVY",
-                    name="Trivy filesystem, pubspec.lock & npm dependency vulnerability scan",
+        report.security.trivy_status = "FAIL" if has_high_crit else "PASS"
+        if vuln_count == 0 and mis_count == 0 and not seen_sec:
+            report.records_by_sheet["Security Tests"].append(
+                CheckRecord(
+                    sheet="Security Tests",
+                    test_id="SEC-TRIVY",
+                    name="Trivy filesystem, pubspec.lock & npm dependency scan",
                     status="PASS",
-                    duration=str((trivy_meta or {}).get("duration", "N/A")),
+                    duration=tv_dur,
                     timestamp=default_ts,
-                    notes="0 Critical/High/Medium/Low CVEs reported by Trivy.",
+                    notes="0 vulnerabilities, misconfigurations, or secrets reported.",
                     source="Trivy",
                     severity="NONE",
                 )
             )
 
-    # Also record actual manifest inspection from pubspec.yaml + functions/package.json
-    pubspec_path = repo_root / "pubspec.yaml"
-    if pubspec_path.exists():
-        deps: list[str] = []
-        in_deps = False
-        for line in pubspec_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if re.match(r"^dependencies:\s*$", line):
-                in_deps = True
-                continue
-            if re.match(r"^(dev_dependencies|flutter):\s*$", line):
-                in_deps = False
-                continue
-            if in_deps:
-                m = re.match(r"^\s{2}([a-zA-Z0-9_]+):\s*(.*)$", line)
-                if m:
-                    deps.append(f"{m.group(1)} ({m.group(2).strip() or 'sdk'})")
-
-        report.records_by_sheet["Dependency Testing"].append(
-            TestRecord(
-                sheet="Dependency Testing",
-                test_id="DEP-PUBSPEC",
-                name="Dart/Flutter manifest inspection (pubspec.yaml / pubspec.lock)",
-                status="PASS",
-                duration="N/A",
-                timestamp=default_ts,
-                notes=f"Inspected {len(deps)} direct dependencies: {', '.join(deps[:8])}...",
-                source="Manifest Inspector",
-                severity="INFO",
-                package="pubspec.lock",
-                installed_version="locked",
-                fixed_version="-",
-                license_name="Mixed (MIT/BSD/Apache-2.0)",
-            )
-        )
-
-
-def parse_dast(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+    # 5. DAST (OWASP ZAP Staging Only)
     dast_meta = _read_json(reports_dir / "dast_status.json")
     zap_json, zap_err = _read_json_strict(reports_dir / "zap_report.json")
-
     if zap_err == "malformed" or (zap_json is not None and not isinstance(zap_json, dict)):
         report.malformed_reports.append("zap_report.json")
         report.security.dast_status = "FAIL"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="DAST-ZAP-001",
-                name="OWASP ZAP Baseline DAST Scan (Staging URL)",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-DAST",
+                name="OWASP ZAP Baseline DAST (Staging Only)",
                 status="FAIL",
                 duration="0.00s",
                 timestamp=default_ts,
-                notes="zap_report.json is malformed JSON.",
-                source="OWASP ZAP Baseline",
+                notes="zap_report.json malformed.",
+                source="OWASP ZAP",
+                severity="HIGH",
             )
         )
-        return
-
-    if zap_json is None:
-        notes = (
-            (dast_meta or {}).get("notes")
-            or "DAST BLOCKED: No safe staging URL configured. Production targets are excluded by policy."
-        )
+    elif zap_json is None:
+        notes = (dast_meta or {}).get("notes") or "DAST BLOCKED: No safe staging URL configured (production excluded)."
         report.security.dast_status = "BLOCKED"
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="DAST-ZAP-001",
-                name="OWASP ZAP Baseline DAST Scan (Staging URL)",
+        report.records_by_sheet["Security Tests"].append(
+            CheckRecord(
+                sheet="Security Tests",
+                test_id="SEC-DAST",
+                name="OWASP ZAP Baseline DAST (Staging Only)",
                 status="BLOCKED",
                 duration="0.00s",
                 timestamp=default_ts,
                 notes=str(notes),
-                source="OWASP ZAP Baseline",
+                source="OWASP ZAP",
+                severity="INFO",
             )
         )
-        return
-
-    sites = zap_json.get("site", []) or []
-    alert_idx = 0
-    has_high = False
-    for site in sites:
-        for alert in site.get("alerts", []) or []:
-            alert_idx += 1
-            risk_code = str(alert.get("riskcode", "0"))
-            sev_map = {"3": "HIGH", "2": "MEDIUM", "1": "LOW", "0": "INFO"}
-            sev = sev_map.get(risk_code, "INFO")
-            if sev == "HIGH":
-                has_high = True
-            report.security.bump(sev)
-
-            name = str(alert.get("name", alert.get("alert", "ZAP Alert")))
-            desc = re.sub(r"<[^>]+>", "", str(alert.get("desc", ""))).strip()
-            solution = re.sub(r"<[^>]+>", "", str(alert.get("solution", ""))).strip()
-            count = alert.get("count", 1)
-            status = "FAIL" if sev in ("HIGH", "MEDIUM") else "PASS"
-
-            report.records_by_sheet["Security Testing"].append(
-                TestRecord(
-                    sheet="Security Testing",
-                    test_id=f"DAST-{alert_idx:03d}",
-                    name=f"ZAP Alert: {name}",
-                    status=status,
-                    duration="N/A",
-                    timestamp=default_ts,
-                    notes=f"[{sev}] Instances: {count}. {desc[:180]}",
-                    source="OWASP ZAP Baseline",
-                )
-            )
-            if sev in ("HIGH", "MEDIUM", "LOW"):
-                report.defects.append(
-                    DefectRecord(
-                        defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                        category="DAST / OWASP ZAP",
-                        severity=sev,
+    else:
+        sites = zap_json.get("site", []) or []
+        has_high = False
+        alert_cnt = 0
+        for site in sites:
+            for alert in site.get("alerts", []) or []:
+                alert_cnt += 1
+                risk_code = str(alert.get("riskcode", "0"))
+                sev = {"3": "HIGH", "2": "MEDIUM", "1": "LOW", "0": "INFO"}.get(risk_code, "INFO")
+                if sev == "HIGH":
+                    has_high = True
+                report.security.bump(sev)
+                name = str(alert.get("name", alert.get("alert", "ZAP Alert")))
+                report.records_by_sheet["Security Tests"].append(
+                    CheckRecord(
+                        sheet="Security Tests",
+                        test_id=f"SEC-DAST-{alert_cnt:03d}",
+                        name=f"ZAP Alert: {name}",
+                        status="FAIL" if sev in ("HIGH", "MEDIUM") else "PASS",
+                        duration="N/A",
+                        timestamp=default_ts,
+                        notes=f"[{sev}] Instances={alert.get('count', 1)}",
                         source="OWASP ZAP",
-                        location=str(site.get("@name", "Staging URL")),
-                        summary=name,
-                        status="OPEN",
-                        details=f"{desc[:250]} | Remediation: {solution[:220]}",
+                        severity=sev,
                     )
                 )
-
-    report.security.dast_status = "FAIL" if has_high else "PASS"
-    if alert_idx == 0:
-        report.records_by_sheet["Security Testing"].append(
-            TestRecord(
-                sheet="Security Testing",
-                test_id="DAST-ZAP-001",
-                name="OWASP ZAP Baseline DAST Scan (Staging URL)",
-                status="PASS",
-                duration=str((dast_meta or {}).get("duration", "N/A")),
-                timestamp=default_ts,
-                notes="0 ZAP alerts reported on staging target.",
-                source="OWASP ZAP Baseline",
-            )
-        )
-
-
-def parse_builds_and_environment_gates(
-    reports_dir: Path, report: ReportData, default_ts: str
-) -> None:
-    fn_status = _read_json(reports_dir / "functions_test_status.json")
-    if fn_status is not None:
-        fn_stat = str(fn_status.get("status", "BLOCKED")).upper()
-        report.records_by_sheet["API Testing"].append(
-            TestRecord(
-                sheet="API Testing",
-                test_id="FN-NODE-001",
-                name="Cloud Functions syntax & QueueBot helper unit tests",
-                status=fn_stat if fn_stat in STATUS_COLORS else "BLOCKED",
-                duration=str(fn_status.get("duration", "N/A")),
-                timestamp=default_ts,
-                notes=str(fn_status.get("notes", "")),
-                source="Node.js (node --test)",
-            )
-        )
-        if fn_stat == "FAIL":
-            report.flutter_test_failures += 1
-            report.defects.append(
-                DefectRecord(
-                    defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                    category="Cloud Functions / API",
-                    severity="HIGH",
-                    source="node --test",
-                    location="functions/",
-                    summary="Cloud Functions syntax or helper test failed",
-                    status="OPEN",
-                    details=str(fn_status.get("notes", "")),
+        report.security.dast_status = "FAIL" if has_high else "PASS"
+        if alert_cnt == 0:
+            report.records_by_sheet["Security Tests"].append(
+                CheckRecord(
+                    sheet="Security Tests",
+                    test_id="SEC-DAST",
+                    name="OWASP ZAP Baseline DAST (Staging URL)",
+                    status="PASS",
+                    duration=str((dast_meta or {}).get("duration", "N/A")),
+                    timestamp=default_ts,
+                    notes="0 ZAP alerts reported.",
+                    source="OWASP ZAP",
+                    severity="NONE",
                 )
             )
+
+    sec_overall = (
+        "FAIL"
+        if "FAIL" in (report.security.sast_status, report.security.gitleaks_status, report.security.trivy_status)
+        else (
+            "BLOCKED"
+            if "BLOCKED" in (report.security.sast_status, report.security.gitleaks_status, report.security.trivy_status)
+            else "PASS"
+        )
+    )
+    report.suite_statuses["Security scans (Gitleaks and Trivy)"] = {
+        "status": "FAIL"
+        if "FAIL" in (report.security.gitleaks_status, report.security.trivy_status)
+        else (
+            "BLOCKED"
+            if "BLOCKED" in (report.security.gitleaks_status, report.security.trivy_status)
+            else "PASS"
+        ),
+        "duration": f"GL:{gl_dur} / TV:{tv_dur}",
+        "notes": f"Gitleaks={report.security.gitleaks_status} (secrets={report.security.secrets}), Trivy={report.security.trivy_status} (crit={report.security.critical}, high={report.security.high}, med={report.security.medium}, low={report.security.low}), SAST={report.security.sast_status}, DAST={report.security.dast_status}.",
+    }
+    _ = sec_overall
+
+
+def parse_builds_and_performance(reports_dir: Path, report: ReportData, default_ts: str) -> None:
+    format_status = _read_json(reports_dir / "dart_format_status.json")
+    if isinstance(format_status, dict):
+        fmt_stat = normalize_status(format_status.get("status"), "BLOCKED")
+        report.records_by_sheet["Build Verification"].append(
+            CheckRecord(
+                sheet="Build Verification",
+                test_id="BLD-FMT",
+                name="Dart source formatting (dart format --output=none --set-exit-if-changed lib test)",
+                status=fmt_stat,
+                duration=str(format_status.get("duration", "0.00s")),
+                timestamp=default_ts,
+                notes=str(format_status.get("notes", "")),
+                source="dart format",
+            )
+        )
+        if fmt_stat == "FAIL":
+            report.issues.append(
+                IssueRecord(
+                    issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                    category="Code Quality / Format",
+                    severity="LOW",
+                    status="OPEN",
+                    source="dart format",
+                    location="lib/ or test/",
+                    summary="Unformatted Dart source files detected",
+                    details=str(format_status.get("notes", "")),
+                )
+            )
+
+    analyze_suite = report.suite_statuses.get("Flutter static analysis", {})
+    report.records_by_sheet["Build Verification"].append(
+        CheckRecord(
+            sheet="Build Verification",
+            test_id="BLD-ANALYZE",
+            name="Flutter static analyzer (flutter analyze --no-pub)",
+            status=normalize_status(analyze_suite.get("status"), "BLOCKED"),
+            duration=str(analyze_suite.get("duration", "N/A")),
+            timestamp=default_ts,
+            notes=str(analyze_suite.get("notes", "")),
+            source="flutter analyze --no-pub",
+        )
+    )
 
     build_status = _read_json(reports_dir / "build_status.json") or {}
-
-    web = build_status.get("web", {})
-    web_stat = str(web.get("status", "BLOCKED")).upper()
+    web = build_status.get("web", {}) if isinstance(build_status, dict) else {}
+    web_stat = normalize_status(web.get("status"), "BLOCKED")
+    report.web_build_status = web_stat
     if web_stat == "FAIL":
         report.build_failures += 1
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                category="Web Production Build",
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                category="Web Build",
                 severity="HIGH",
+                status="OPEN",
                 source="flutter build web",
                 location="build/web",
-                summary="Flutter Web release build failed",
-                status="OPEN",
-                details=str(web.get("notes", "Build error")),
+                summary="Production Web release build failed",
+                details=str(web.get("notes", "")),
             )
         )
-    report.records_by_sheet["Compatibility Testing"].append(
-        TestRecord(
-            sheet="Compatibility Testing",
+    report.records_by_sheet["Build Verification"].append(
+        CheckRecord(
+            sheet="Build Verification",
             test_id="BLD-WEB-001",
-            name="Flutter Web release build (flutter build web --no-pub)",
-            status=web_stat if web_stat in STATUS_COLORS else "BLOCKED",
-            duration=str(web.get("duration", "N/A")),
+            name="Production Web Release Build (flutter build web --release --no-pub)",
+            status=web_stat,
+            duration=str(web.get("duration", "0.00s")),
             timestamp=default_ts,
             notes=str(web.get("notes", "Web build status not provided.")),
-            source="flutter build web",
+            source="flutter build web --release",
+            location_or_pkg="build/web",
         )
     )
+    report.suite_statuses["Production Web build"] = {
+        "status": web_stat,
+        "duration": str(web.get("duration", "0.00s")),
+        "notes": str(web.get("notes", "Not executed")),
+    }
 
-    android = build_status.get("android", {})
-    and_stat = str(android.get("status", "BLOCKED")).upper()
+    android = build_status.get("android", {}) if isinstance(build_status, dict) else {}
+    and_stat = normalize_status(android.get("status"), "BLOCKED")
+    report.android_build_status = and_stat
     if and_stat == "FAIL":
         report.build_failures += 1
-        report.defects.append(
-            DefectRecord(
-                defect_id=f"DEF-{len(report.defects) + 1:03d}",
-                category="Android Build",
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                category="Android ARM64 Build",
                 severity="HIGH",
+                status="OPEN",
                 source="flutter build apk",
                 location="android/",
-                summary="Flutter Android build failed",
-                status="OPEN",
-                details=str(android.get("notes", "Android build error")),
+                summary="Android ARM64 release APK build failed",
+                details=str(android.get("notes", "")),
             )
         )
-    report.records_by_sheet["MobileSpecific Testing"].append(
-        TestRecord(
-            sheet="MobileSpecific Testing",
+    elif and_stat == "BLOCKED":
+        report.issues.append(
+            IssueRecord(
+                issue_id=f"ISS-{len(report.issues) + 1:03d}",
+                category="Android ARM64 Build",
+                severity="INFO",
+                status="BLOCKED",
+                source="flutter build apk",
+                location="android/app/google-services.json",
+                summary="Android CI APK build BLOCKED without GOOGLE_SERVICES_JSON_BASE64 secret",
+                details=str(android.get("notes", "Configure GOOGLE_SERVICES_JSON_BASE64 repository secret.")),
+            )
+        )
+    report.records_by_sheet["Build Verification"].append(
+        CheckRecord(
+            sheet="Build Verification",
             test_id="BLD-AND-001",
-            name="Flutter Android APK build verification",
-            status=and_stat if and_stat in STATUS_COLORS else "BLOCKED",
-            duration=str(android.get("duration", "N/A")),
+            name="Android ARM64 Release APK Build (flutter build apk --release --target-platform=android-arm64)",
+            status=and_stat,
+            duration=str(android.get("duration", "0.00s")),
             timestamp=default_ts,
-            notes=str(android.get("notes", "Android build status not provided or google-services secret missing.")),
-            source="flutter build apk",
+            notes=str(android.get("notes", "Android build status not provided.")),
+            source="flutter build apk --release",
+            location_or_pkg=str(android.get("artifact", "SmartQueue.apk")),
         )
     )
+    report.suite_statuses["Android ARM64 release build"] = {
+        "status": and_stat,
+        "duration": str(android.get("duration", "0.00s")),
+        "notes": str(android.get("notes", "Not executed")),
+    }
 
-    # Explicitly document manual/emulator-gated sheets rather than omitting or faking PASS.
-    if not report.records_by_sheet["Performance Testing"]:
-        report.records_by_sheet["Performance Testing"].append(
-            TestRecord(
-                sheet="Performance Testing",
-                test_id="PERF-001",
-                name="Web bundle & Lighthouse/DevTools frame timing benchmark",
-                status="BLOCKED",
+    # Performance Metrics
+    perf_json = _read_json(reports_dir / "performance_metrics.json")
+    if isinstance(perf_json, dict) and isinstance(perf_json.get("metrics"), list) and perf_json["metrics"]:
+        for idx, m in enumerate(perf_json["metrics"], start=1):
+            if not isinstance(m, dict):
+                continue
+            report.records_by_sheet["Performance Metrics"].append(
+                CheckRecord(
+                    sheet="Performance Metrics",
+                    test_id=str(m.get("id", f"PERF-{idx:03d}")),
+                    name=str(m.get("name", f"Metric #{idx}")),
+                    status=normalize_status(m.get("status"), "PASS"),
+                    duration=str(m.get("value", m.get("duration", "N/A"))),
+                    timestamp=default_ts,
+                    notes=str(m.get("notes", "")),
+                    source=str(m.get("source", "CI Profiler")),
+                )
+            )
+    else:
+        if web_stat == "PASS":
+            report.records_by_sheet["Performance Metrics"].append(
+                CheckRecord(
+                    sheet="Performance Metrics",
+                    test_id="PERF-WEB-BUILD",
+                    name="Production Web Release Compile Duration",
+                    status="PASS",
+                    duration=str(web.get("duration", "N/A")),
+                    timestamp=default_ts,
+                    notes="Measured actual release web compile time.",
+                    source="flutter build web",
+                )
+            )
+        if and_stat == "PASS":
+            report.records_by_sheet["Performance Metrics"].append(
+                CheckRecord(
+                    sheet="Performance Metrics",
+                    test_id="PERF-APK-BUILD",
+                    name="Android ARM64 Release APK Compile Duration",
+                    status="PASS",
+                    duration=str(android.get("duration", "N/A")),
+                    timestamp=default_ts,
+                    notes="Measured actual release APK compile time.",
+                    source="flutter build apk",
+                )
+            )
+        report.records_by_sheet["Performance Metrics"].append(
+            CheckRecord(
+                sheet="Performance Metrics",
+                test_id="PERF-LIGHTHOUSE",
+                name="Headless Browser Lighthouse FCP / TTI / FPS Audit",
+                status="NOT CONFIGURED",
                 duration="0.00s",
                 timestamp=default_ts,
-                notes="Requires headless Chrome / staging Lighthouse runner; automated test suite checks loading states separately.",
-                source="Manual / Performance Profiler",
-            )
-        )
-    if not report.records_by_sheet["EndtoEnd E2E Testing"]:
-        e2e_status = _read_json(reports_dir / "e2e_status.json")
-        if e2e_status:
-            report.records_by_sheet["EndtoEnd E2E Testing"].append(
-                TestRecord(
-                    sheet="EndtoEnd E2E Testing",
-                    test_id="E2E-001",
-                    name=str(e2e_status.get("name", "Live Firebase Auth/Firestore E2E Flow")),
-                    status=str(e2e_status.get("status", "BLOCKED")).upper(),
-                    duration=str(e2e_status.get("duration", "0.00s")),
-                    timestamp=default_ts,
-                    notes=str(e2e_status.get("notes", "")),
-                    source="Firebase Emulator / E2E",
-                )
-            )
-        else:
-            report.records_by_sheet["EndtoEnd E2E Testing"].append(
-                TestRecord(
-                    sheet="EndtoEnd E2E Testing",
-                    test_id="E2E-001",
-                    name="Live Firebase Auth (Email/Google/Guest), Firestore & Cloud Function E2E",
-                    status="BLOCKED",
-                    duration="0.00s",
-                    timestamp=default_ts,
-                    notes="Requires Firebase Emulator Suite or configured non-production Firebase test credentials.",
-                    source="Manual / Firebase E2E",
-                )
-            )
-    if not report.records_by_sheet["Regression Testing"]:
-        report.records_by_sheet["Regression Testing"].append(
-            TestRecord(
-                sheet="Regression Testing",
-                test_id="REG-001",
-                name="Core booking, queue & auth regression suite check",
-                status="PASS" if report.flutter_test_failures == 0 else "FAIL",
-                duration="See Functional/API",
-                timestamp=default_ts,
-                notes="Aggregated regression verification tied to automated flutter test execution.",
-                source="CI Regression Gate",
+                notes="Requires hosted non-production staging URL and Lighthouse CI budget config.",
+                source="Lighthouse CI",
             )
         )
 
@@ -1176,10 +1326,12 @@ def evaluate_quality_gates(report: ReportData, allow_high_waiver: bool = False) 
         )
     if report.flutter_test_failures > 0:
         reasons.append(f"{report.flutter_test_failures} Flutter test case(s) failed.")
+    if report.functions_test_failures > 0:
+        reasons.append(f"{report.functions_test_failures} Cloud Functions check(s) failed.")
     if report.flutter_analyze_errors > 0:
         reasons.append(f"{report.flutter_analyze_errors} Flutter static analyzer error(s) found.")
     if report.build_failures > 0:
-        reasons.append(f"{report.build_failures} production build job(s) failed.")
+        reasons.append(f"{report.build_failures} build verification job(s) failed.")
 
     if reasons or "FAIL" in (
         report.security.sast_status,
@@ -1188,18 +1340,26 @@ def evaluate_quality_gates(report: ReportData, allow_high_waiver: bool = False) 
         report.security.dast_status,
     ):
         report.quality_gate_status = "FAIL"
-    elif report.security.dast_status == "BLOCKED":
+    elif "BLOCKED" in (
+        report.security.sast_status,
+        report.security.trivy_status,
+        report.security.gitleaks_status,
+    ):
+        report.quality_gate_status = "FAIL"
+        reasons.append("Mandatory security gate (SAST, Gitleaks, or Trivy) was BLOCKED / did not run.")
+    elif report.security.dast_status == "BLOCKED" or report.android_build_status == "BLOCKED":
         report.quality_gate_status = "BLOCKED"
-        reasons.append(
-            "OWASP ZAP DAST is BLOCKED because no safe staging URL is configured (production excluded by policy)."
-        )
+        if report.security.dast_status == "BLOCKED":
+            reasons.append("OWASP ZAP DAST is BLOCKED: no safe staging URL configured (production excluded).")
+        if report.android_build_status == "BLOCKED":
+            reasons.append("Android ARM64 release APK build is BLOCKED: GOOGLE_SERVICES_JSON_BASE64 secret not set.")
     else:
         report.quality_gate_status = "PASS"
 
     report.quality_gate_reasons = reasons
 
 
-def _style_cell(cell, font=None, fill=None, align=None, border=None) -> None:
+def _style_cell(cell: Any, font=None, fill=None, align=None, border=None) -> None:
     if font:
         cell.font = font
     if fill:
@@ -1210,7 +1370,7 @@ def _style_cell(cell, font=None, fill=None, align=None, border=None) -> None:
         cell.border = border
 
 
-def _add_status_cf(ws, cell_range: str) -> None:
+def _add_status_cf(ws: Any, cell_range: str) -> None:
     for status, (bg, fg) in STATUS_COLORS.items():
         ws.conditional_formatting.add(
             cell_range,
@@ -1218,12 +1378,12 @@ def _add_status_cf(ws, cell_range: str) -> None:
                 operator="equal",
                 formula=[f'"{status}"'],
                 fill=PatternFill(start_color=bg, end_color=bg, fill_type="solid"),
-                font=Font(color=fg, bold=True),
+                font=Font(name="Calibri", size=10, color=fg, bold=True),
             ),
         )
 
 
-def _auto_fit_columns(ws, min_width: int = 12, max_width: int = 58) -> None:
+def _auto_fit_columns(ws: Any, min_width: int = 12, max_width: int = 58) -> None:
     for col in ws.columns:
         max_len = 0
         col_letter = get_column_letter(col[0].column)
@@ -1237,9 +1397,8 @@ def _auto_fit_columns(ws, min_width: int = 12, max_width: int = 58) -> None:
 
 def build_workbook(report: ReportData, output_path: Path) -> None:
     wb = Workbook()
-    # Replace default sheet with ordered 15 sheets.
     default_ws = wb.active
-    default_ws.title = "Dashboard"
+    default_ws.title = "Executive Summary"
     for name in ALL_SHEETS[1:]:
         wb.create_sheet(title=name)
 
@@ -1255,73 +1414,40 @@ def build_workbook(report: ReportData, output_path: Path) -> None:
     sub_fill = PatternFill("solid", fgColor="EFF6FF")
     zebra_fill = PatternFill("solid", fgColor="F8FAFC")
 
-    # ── 1. Populate all 12 Test Category Sheets ──────────────────────────────
-    for sheet_name in TEST_SHEETS:
+    # ── 1. Populate all 8 Test / Verification Sheets ─────────────────────────
+    for sheet_name in CHECK_SHEETS:
         ws = wb[sheet_name]
         ws.views.sheetView[0].showGridLines = True
-
-        is_dep = sheet_name == "Dependency Testing"
-        last_col = "L" if is_dep else "G"
+        has_sec_cols = sheet_name == "Security Tests"
+        last_col = "K" if has_sec_cols else "G"
 
         ws.merge_cells(f"A1:{last_col}1")
         ws["A1"] = f"SmartQueue — {sheet_name}"
-        _style_cell(
-            ws["A1"],
-            font=title_font,
-            fill=navy_fill,
-            align=Alignment(horizontal="left", vertical="center", indent=1),
-        )
+        _style_cell(ws["A1"], font=title_font, fill=navy_fill, align=Alignment(horizontal="left", vertical="center", indent=1))
         ws.row_dimensions[1].height = 30
 
         ws.merge_cells(f"A2:{last_col}2")
-        ws["A2"] = f"Run ID: {report.run_id} | Branch: {report.branch} | Commit: {report.commit_sha[:10]}"
-        _style_cell(
-            ws["A2"],
-            font=Font(name="Calibri", size=10, italic=True, color="334155"),
-            fill=sub_fill,
-            align=Alignment(horizontal="left", vertical="center", indent=1),
-        )
+        ws["A2"] = f"Run ID: {report.run_id} | Branch: {report.branch} | Commit: {report.commit_sha[:10]} | Workflow: {report.workflow_run_url}"
+        _style_cell(ws["A2"], font=Font(name="Calibri", size=10, italic=True, color="334155"), fill=sub_fill, align=Alignment(horizontal="left", vertical="center", indent=1))
         ws.row_dimensions[2].height = 20
 
-        headers = [
-            "Test ID",
-            "Test Case Name",
-            "Status",
-            "Duration",
-            "Timestamp",
-            "Error / Notes",
-            "Source Job / Tool",
-        ]
-        if is_dep:
-            headers.extend(
-                [
-                    "Severity",
-                    "Affected Package",
-                    "Installed Version",
-                    "Recommended Fixed Version",
-                    "License",
-                ]
-            )
+        headers = ["Test ID", "Test Case Name", "Status", "Duration", "Timestamp", "Error / Notes", "Source Job / Tool"]
+        if has_sec_cols:
+            headers.extend(["Severity", "Location / Package", "Installed Version", "Fixed Version"])
 
         for col_idx, h in enumerate(headers, start=1):
             c = ws.cell(row=4, column=col_idx, value=h)
-            _style_cell(
-                c,
-                font=header_font,
-                fill=blue_fill,
-                align=Alignment(horizontal="center", vertical="center", wrap_text=True),
-                border=border,
-            )
+            _style_cell(c, font=header_font, fill=blue_fill, align=Alignment(horizontal="center", vertical="center", wrap_text=True), border=border)
         ws.row_dimensions[4].height = 26
 
         rows = report.records_by_sheet[sheet_name]
         if not rows:
             rows = [
-                TestRecord(
+                CheckRecord(
                     sheet=sheet_name,
                     test_id=f"{sheet_name[:3].upper()}-000",
-                    name=f"No automated checks executed in {sheet_name}",
-                    status="BLOCKED",
+                    name=f"No checks executed in {sheet_name}",
+                    status="NOT AVAILABLE",
                     duration="0.00s",
                     timestamp=report.timestamp,
                     notes="Not run in this workflow invocation.",
@@ -1330,33 +1456,13 @@ def build_workbook(report: ReportData, output_path: Path) -> None:
             ]
 
         for row_offset, rec in enumerate(rows, start=5):
-            vals = [
-                rec.test_id,
-                rec.name,
-                rec.status,
-                rec.duration,
-                rec.timestamp,
-                rec.notes,
-                rec.source,
-            ]
-            if is_dep:
-                vals.extend(
-                    [
-                        rec.severity,
-                        rec.package,
-                        rec.installed_version,
-                        rec.fixed_version,
-                        rec.license_name,
-                    ]
-                )
+            vals = [rec.test_id, rec.name, rec.status, rec.duration, rec.timestamp, rec.notes, rec.source]
+            if has_sec_cols:
+                vals.extend([rec.severity, rec.location_or_pkg, rec.installed_version, rec.fixed_version])
             for col_idx, val in enumerate(vals, start=1):
                 c = ws.cell(row=row_offset, column=col_idx, value=val)
                 fill = zebra_fill if row_offset % 2 == 1 else None
-                align = Alignment(
-                    horizontal="center" if col_idx in (1, 3, 4, 8) else "left",
-                    vertical="center",
-                    wrap_text=True,
-                )
+                align = Alignment(horizontal="center" if col_idx in (1, 3, 4, 8) else "left", vertical="center", wrap_text=True)
                 _style_cell(c, font=body_font, fill=fill, align=align, border=border)
 
         max_row = 4 + len(rows)
@@ -1365,296 +1471,217 @@ def build_workbook(report: ReportData, output_path: Path) -> None:
         ws.auto_filter.ref = f"A4:{last_col}{max_row}"
         _auto_fit_columns(ws)
 
-    # ── 2. Defect Log Sheet ──────────────────────────────────────────────────
-    dws = wb["Defect Log"]
-    dws.merge_cells("A1:H1")
-    dws["A1"] = "SmartQueue — Defect & Security Findings Log"
-    _style_cell(
-        dws["A1"],
-        font=title_font,
-        fill=navy_fill,
-        align=Alignment(horizontal="left", vertical="center", indent=1),
-    )
-    dws.row_dimensions[1].height = 30
+    # ── 2. Known Issues Sheet ────────────────────────────────────────────────
+    iws = wb["Known Issues"]
+    iws.merge_cells("A1:H1")
+    iws["A1"] = "SmartQueue — Known Issues, Test Failures & Security Findings"
+    _style_cell(iws["A1"], font=title_font, fill=navy_fill, align=Alignment(horizontal="left", vertical="center", indent=1))
+    iws.row_dimensions[1].height = 30
 
-    d_headers = [
-        "Defect ID",
-        "Category",
-        "Severity",
-        "Source Tool",
-        "Location / Package",
-        "Title / Summary",
-        "Status",
-        "Details / Remediation",
-    ]
-    for col_idx, h in enumerate(d_headers, start=1):
-        c = dws.cell(row=3, column=col_idx, value=h)
-        _style_cell(
-            c,
-            font=header_font,
-            fill=blue_fill,
-            align=Alignment(horizontal="center", vertical="center", wrap_text=True),
-            border=border,
-        )
-    dws.row_dimensions[3].height = 24
+    i_headers = ["Issue ID", "Category", "Severity", "Status", "Source Tool", "Location / Package", "Title / Summary", "Details / Remediation"]
+    for col_idx, h in enumerate(i_headers, start=1):
+        c = iws.cell(row=3, column=col_idx, value=h)
+        _style_cell(c, font=header_font, fill=blue_fill, align=Alignment(horizontal="center", vertical="center", wrap_text=True), border=border)
+    iws.row_dimensions[3].height = 24
 
-    if report.defects:
-        for idx, d in enumerate(report.defects, start=4):
-            vals = [
-                d.defect_id,
-                d.category,
-                d.severity,
-                d.source,
-                d.location,
-                d.summary,
-                d.status,
-                d.details,
-            ]
+    if report.issues:
+        for idx, d in enumerate(report.issues, start=4):
+            vals = [d.issue_id, d.category, d.severity, d.status, d.source, d.location, d.summary, d.details]
             for col_idx, val in enumerate(vals, start=1):
-                c = dws.cell(row=idx, column=col_idx, value=val)
-                _style_cell(
-                    c,
-                    font=body_font,
-                    align=Alignment(
-                        horizontal="center" if col_idx in (1, 3, 7) else "left",
-                        vertical="center",
-                        wrap_text=True,
-                    ),
-                    border=border,
-                )
+                c = iws.cell(row=idx, column=col_idx, value=val)
+                align = Alignment(horizontal="center" if col_idx in (1, 3, 4) else "left", vertical="center", wrap_text=True)
+                _style_cell(c, font=body_font, align=align, border=border)
         for sev, (bg, fg) in SEVERITY_COLORS.items():
-            dws.conditional_formatting.add(
-                f"C4:C{3 + len(report.defects)}",
-                CellIsRule(
-                    operator="equal",
-                    formula=[f'"{sev}"'],
-                    fill=PatternFill(start_color=bg, end_color=bg, fill_type="solid"),
-                    font=Font(color=fg, bold=True),
-                ),
+            iws.conditional_formatting.add(
+                f"C4:C{3 + len(report.issues)}",
+                CellIsRule(operator="equal", formula=[f'"{sev}"'], fill=PatternFill(start_color=bg, end_color=bg, fill_type="solid"), font=Font(name="Calibri", size=10, color=fg, bold=True)),
             )
-        dws.auto_filter.ref = f"A3:H{3 + len(report.defects)}"
+        _add_status_cf(iws, f"D4:D{3 + len(report.issues)}")
+        iws.auto_filter.ref = f"A3:H{3 + len(report.issues)}"
     else:
-        dws.merge_cells("A4:H4")
-        dws["A4"] = "No actual test failures or security defects were observed in the executed checks."
-        _style_cell(
-            dws["A4"],
-            font=Font(name="Calibri", size=10, italic=True, color="166534"),
-            fill=PatternFill("solid", fgColor="DCFCE7"),
-            align=Alignment(horizontal="center", vertical="center"),
-            border=border,
-        )
-    dws.freeze_panes = "A4"
-    _auto_fit_columns(dws)
+        iws.merge_cells("A4:H4")
+        iws["A4"] = "No open failures, CVEs, or blocked items were observed."
+        _style_cell(iws["A4"], font=Font(name="Calibri", size=10, italic=True, color="166534"), fill=PatternFill("solid", fgColor="DCFCE7"), align=Alignment(horizontal="center", vertical="center"), border=border)
+    iws.freeze_panes = "A4"
+    _auto_fit_columns(iws)
 
-    # ── 3. Analysis Sheet (Live Formulas + Category Bar Chart) ───────────────
-    aws = wb["Analysis"]
-    aws.merge_cells("A1:G1")
-    aws["A1"] = "SmartQueue — Category Coverage & Execution Analysis"
-    _style_cell(
-        aws["A1"],
-        font=title_font,
-        fill=navy_fill,
-        align=Alignment(horizontal="left", vertical="center", indent=1),
-    )
-    aws.row_dimensions[1].height = 30
+    # ── 3. Executive Summary Sheet ───────────────────────────────────────────
+    es = wb["Executive Summary"]
+    es.merge_cells("A1:H1")
+    es["A1"] = "SmartQueue — GitHub Actions Test & Release Executive Summary"
+    _style_cell(es["A1"], font=Font(name="Calibri", size=18, bold=True, color="FFFFFF"), fill=navy_fill, align=Alignment(horizontal="left", vertical="center", indent=1))
+    es.row_dimensions[1].height = 36
 
-    a_headers = [
-        "Test Category",
-        "Total",
-        "PASS",
-        "FAIL",
-        "SKIP",
-        "BLOCKED",
-        "Pass %",
+    meta_rows = [
+        ("Workflow Run ID", report.run_id, "Git Commit SHA", report.commit_sha),
+        ("Branch", report.branch, "Execution Timestamp", report.timestamp),
+        ("Total Execution Duration", report.total_duration, "Quality Gate Verdict", report.quality_gate_status),
+        ("Latest Workflow Run URL", report.workflow_run_url, "Security Findings (Crit/High/Sec)", f"Critical={report.security.critical}, High={report.security.high}, Secrets={report.security.secrets}"),
     ]
-    for col_idx, h in enumerate(a_headers, start=1):
-        c = aws.cell(row=3, column=col_idx, value=h)
-        _style_cell(
-            c,
-            font=header_font,
-            fill=blue_fill,
-            align=Alignment(horizontal="center", vertical="center"),
-            border=border,
-        )
+    for r_idx, (k1, v1, k2, v2) in enumerate(meta_rows, start=3):
+        es.cell(row=r_idx, column=1, value=k1)
+        c_v1 = es.cell(row=r_idx, column=2, value=v1)
+        if k1 == "Latest Workflow Run URL" and str(v1).startswith("http"):
+            c_v1.hyperlink = str(v1)
+        es.cell(row=r_idx, column=4, value=k2)
+        es.cell(row=r_idx, column=5, value=v2)
+        for col_idx in (1, 4):
+            _style_cell(es.cell(row=r_idx, column=col_idx), font=bold_font, fill=sub_fill, border=border)
+        for col_idx in (2, 5):
+            _style_cell(es.cell(row=r_idx, column=col_idx), font=body_font, border=border)
+    _add_status_cf(es, "E5:E5")
 
-    for idx, sheet_name in enumerate(TEST_SHEETS, start=4):
-        q = f"'{sheet_name}'"
-        aws.cell(row=idx, column=1, value=sheet_name)
-        aws.cell(row=idx, column=2, value=f"=COUNTA({q}!A5:A500)")
-        aws.cell(row=idx, column=3, value=f'=COUNTIF({q}!C5:C500,"PASS")')
-        aws.cell(row=idx, column=4, value=f'=COUNTIF({q}!C5:C500,"FAIL")')
-        aws.cell(row=idx, column=5, value=f'=COUNTIF({q}!C5:C500,"SKIP")')
-        aws.cell(row=idx, column=6, value=f'=COUNTIF({q}!C5:C500,"BLOCKED")')
-        p_cell = aws.cell(
-            row=idx,
-            column=7,
-            value=f"=IFERROR(C{idx}/(C{idx}+D{idx}),0)",
-        )
-        p_cell.number_format = "0.0%"
-        for col_idx in range(1, 8):
-            _style_cell(
-                aws.cell(row=idx, column=col_idx),
-                font=body_font,
-                align=Alignment(horizontal="left" if col_idx == 1 else "center"),
-                border=border,
-            )
+    # Per-sheet aggregate breakdown (Rows 24..32) referenced by KPI formulas above
+    bd_header_row = 22
+    es.cell(row=bd_header_row, column=1, value="Worksheet Summary Table").font = Font(name="Calibri", size=12, bold=True, color="0F172A")
+    bd_cols = ["Worksheet", "Total Logged", "PASS", "FAIL", "SKIPPED", "BLOCKED", "NOT CONFIGURED", "NOT AVAILABLE"]
+    for col_idx, h in enumerate(bd_cols, start=1):
+        _style_cell(es.cell(row=23, column=col_idx, value=h), font=header_font, fill=blue_fill, align=Alignment(horizontal="center", vertical="center"), border=border)
 
-    tot_row = 4 + len(TEST_SHEETS)
-    aws.cell(row=tot_row, column=1, value="TOTAL")
-    for col_idx, col_let in enumerate(["B", "C", "D", "E", "F"], start=2):
-        aws.cell(row=tot_row, column=col_idx, value=f"=SUM({col_let}4:{col_let}{tot_row - 1})")
-    tot_p = aws.cell(row=tot_row, column=7, value=f"=IFERROR(C{tot_row}/(C{tot_row}+D{tot_row}),0)")
-    tot_p.number_format = "0.0%"
-    for col_idx in range(1, 8):
-        _style_cell(
-            aws.cell(row=tot_row, column=col_idx),
-            font=bold_font,
-            fill=sub_fill,
-            align=Alignment(horizontal="left" if col_idx == 1 else "center"),
-            border=border,
-        )
+    first_bd = 24
+    for offset, sname in enumerate(CHECK_SHEETS):
+        r = first_bd + offset
+        q = f"'{sname}'"
+        es.cell(row=r, column=1, value=sname)
+        es.cell(row=r, column=2, value=f"=COUNTA({q}!A5:A1000)")
+        es.cell(row=r, column=3, value=f'=COUNTIF({q}!C5:C1000,"PASS")')
+        es.cell(row=r, column=4, value=f'=COUNTIF({q}!C5:C1000,"FAIL")')
+        es.cell(row=r, column=5, value=f'=COUNTIF({q}!C5:C1000,"SKIPPED")')
+        es.cell(row=r, column=6, value=f'=COUNTIF({q}!C5:C1000,"BLOCKED")')
+        es.cell(row=r, column=7, value=f'=COUNTIF({q}!C5:C1000,"NOT CONFIGURED")')
+        es.cell(row=r, column=8, value=f'=COUNTIF({q}!C5:C1000,"NOT AVAILABLE")')
+        for col_idx in range(1, 9):
+            _style_cell(es.cell(row=r, column=col_idx), font=body_font, align=Alignment(horizontal="left" if col_idx == 1 else "center"), border=border)
+
+    tot_bd = first_bd + len(CHECK_SHEETS)
+    es.cell(row=tot_bd, column=1, value="TOTAL")
+    for col_idx, let in enumerate(["B", "C", "D", "E", "F", "G", "H"], start=2):
+        es.cell(row=tot_bd, column=col_idx, value=f"=SUM({let}{first_bd}:{let}{tot_bd - 1})")
+    for col_idx in range(1, 9):
+        _style_cell(es.cell(row=tot_bd, column=col_idx), font=bold_font, fill=sub_fill, align=Alignment(horizontal="left" if col_idx == 1 else "center"), border=border)
+
+    # Required Suite Audit Matrix (Cols D..F rows 8..17)
+    es.cell(row=8, column=4, value="Suite Audit Name")
+    es.cell(row=8, column=5, value="Suite Status")
+    es.cell(row=8, column=6, value="Duration")
+    es.cell(row=8, column=7, value="Evidence / Notes")
+    for col_idx in (4, 5, 6, 7):
+        _style_cell(es.cell(row=8, column=col_idx), font=header_font, fill=blue_fill, align=Alignment(horizontal="center"), border=border)
+
+    ordered_suite_names = [
+        "Flutter unit and widget tests",
+        "Flutter static analysis",
+        "Firebase Functions Node.js tests",
+        "Selenium browser tests",
+        "Appium Android tests",
+        "Load and performance tests",
+        "Security scans (Gitleaks and Trivy)",
+        "Android ARM64 release build",
+        "Production Web build",
+    ]
+    for idx, sname in enumerate(ordered_suite_names, start=9):
+        meta = report.suite_statuses.get(sname, {"status": "NOT AVAILABLE", "duration": "0.00s", "notes": "Not run"})
+        es.cell(row=idx, column=4, value=sname)
+        es.cell(row=idx, column=5, value=meta.get("status", "NOT AVAILABLE"))
+        es.cell(row=idx, column=6, value=meta.get("duration", "0.00s"))
+        es.cell(row=idx, column=7, value=meta.get("notes", ""))
+        for col_idx in (4, 5, 6, 7):
+            _style_cell(es.cell(row=idx, column=col_idx), font=body_font, align=Alignment(horizontal="center" if col_idx in (5, 6) else "left", wrap_text=True), border=border)
+    _add_status_cf(es, "E9:E17")
+
+    # Executive KPI Table (Cols A..B rows 8..18)
+    es.cell(row=8, column=1, value="Executive Metric")
+    es.cell(row=8, column=2, value="Value")
+    for col_idx in (1, 2):
+        _style_cell(es.cell(row=8, column=col_idx), font=header_font, fill=blue_fill, align=Alignment(horizontal="center"), border=border)
+
+    kpi_rows = [
+        ("Total Test Suites", "=COUNTA(D9:D17)"),
+        ("Total Executed Tests", f"=C{tot_bd}+D{tot_bd}"),
+        ("Passed Tests", f"=C{tot_bd}"),
+        ("Failed Tests", f"=D{tot_bd}"),
+        ("Skipped Tests", f"=E{tot_bd}"),
+        ("Blocked Tests", f"=F{tot_bd}+G{tot_bd}+H{tot_bd}"),
+        ("Overall Pass Percentage", f'=IF((C{tot_bd}+D{tot_bd})=0,"N/A",C{tot_bd}/(C{tot_bd}+D{tot_bd}))'),
+        ("Android Build Status", report.android_build_status),
+        ("Web Build Status", report.web_build_status),
+    ]
+    for offset, (label, val) in enumerate(kpi_rows, start=9):
+        c1 = es.cell(row=offset, column=1, value=label)
+        c2 = es.cell(row=offset, column=2, value=val)
+        if "Percentage" in label:
+            c2.number_format = "0.0%"
+        _style_cell(c1, font=bold_font, border=border)
+        _style_cell(c2, font=bold_font, align=Alignment(horizontal="center"), border=border)
+    _add_status_cf(es, "B16:B17")
+
+    # Pie Chart of Passed / Failed / Skipped / Blocked on Executive Summary
+    pie = PieChart()
+    pie.title = "Check Execution Breakdown"
+    pie_data = Reference(es, min_col=2, min_row=11, max_row=14)
+    pie_cats = Reference(es, min_col=1, min_row=11, max_row=14)
+    pie.add_data(pie_data, titles_from_data=False)
+    pie.set_categories(pie_cats)
+    pie.width = 13
+    pie.height = 9
+    es.add_chart(pie, "A35")
 
     bar = BarChart()
     bar.type = "bar"
     bar.grouping = "stacked"
     bar.overlap = 100
-    bar.title = "Test Results by Category"
-    bar.y_axis.title = "Category"
-    bar.x_axis.title = "Checks"
-    data_ref = Reference(aws, min_col=3, min_row=3, max_col=6, max_row=tot_row - 1)
-    cats_ref = Reference(aws, min_col=1, min_row=4, max_row=tot_row - 1)
+    bar.title = "Results by Test Worksheet"
+    data_ref = Reference(es, min_col=3, min_row=23, max_col=8, max_row=tot_bd - 1)
+    cats_ref = Reference(es, min_col=1, min_row=24, max_row=tot_bd - 1)
     bar.add_data(data_ref, titles_from_data=True)
     bar.set_categories(cats_ref)
-    bar.width = 20
-    bar.height = 12
-    aws.add_chart(bar, "I3")
-    aws.freeze_panes = "A4"
-    _auto_fit_columns(aws)
+    bar.width = 18
+    bar.height = 10
+    es.add_chart(bar, "D35")
 
-    # ── 4. Dashboard Sheet ───────────────────────────────────────────────────
-    dash = wb["Dashboard"]
-    dash.merge_cells("A1:H1")
-    dash["A1"] = "SmartQueue — Enterprise CI/CD & Security Quality Dashboard"
-    _style_cell(
-        dash["A1"],
-        font=Font(name="Calibri", size=18, bold=True, color="FFFFFF"),
-        fill=navy_fill,
-        align=Alignment(horizontal="left", vertical="center", indent=1),
-    )
-    dash.row_dimensions[1].height = 36
-
-    meta_rows = [
-        ("Workflow Run ID", report.run_id, "Git Commit SHA", report.commit_sha),
-        ("Branch", report.branch, "Execution Timestamp", report.timestamp),
-        ("Total Execution Time", report.total_duration, "Quality Gate Verdict", report.quality_gate_status),
-    ]
-    for r_idx, (k1, v1, k2, v2) in enumerate(meta_rows, start=3):
-        dash.cell(row=r_idx, column=1, value=k1)
-        dash.cell(row=r_idx, column=2, value=v1)
-        dash.cell(row=r_idx, column=4, value=k2)
-        dash.cell(row=r_idx, column=5, value=v2)
-        for col_idx in (1, 4):
-            _style_cell(dash.cell(row=r_idx, column=col_idx), font=bold_font, fill=sub_fill, border=border)
-        for col_idx in (2, 5):
-            _style_cell(dash.cell(row=r_idx, column=col_idx), font=body_font, border=border)
-    _add_status_cf(dash, "E5:E5")
-
-    # Execution KPI summary table (referencing Analysis totals)
-    dash.cell(row=7, column=1, value="Execution Metric")
-    dash.cell(row=7, column=2, value="Count / Value")
-    for col_idx in (1, 2):
-        _style_cell(dash.cell(row=7, column=col_idx), font=header_font, fill=blue_fill, border=border)
-
-    kpis = [
-        ("Total Test Cases", f"=Analysis!B{tot_row}"),
-        ("Passed", f"=Analysis!C{tot_row}"),
-        ("Failed", f"=Analysis!D{tot_row}"),
-        ("Skipped", f"=Analysis!E{tot_row}"),
-        ("Blocked / Not Run", f"=Analysis!F{tot_row}"),
-        ("Pass Percentage (Executed)", f"=Analysis!G{tot_row}"),
-    ]
-    for offset, (label, formula) in enumerate(kpis, start=8):
-        c1 = dash.cell(row=offset, column=1, value=label)
-        c2 = dash.cell(row=offset, column=2, value=formula)
-        if "Percentage" in label:
-            c2.number_format = "0.0%"
-        _style_cell(c1, font=bold_font, border=border)
-        _style_cell(c2, font=bold_font, align=Alignment(horizontal="center"), border=border)
-
-    # Security Findings Summary table
-    dash.cell(row=7, column=4, value="Security Summary")
-    dash.cell(row=7, column=5, value="Count / Status")
-    for col_idx in (4, 5):
-        _style_cell(dash.cell(row=7, column=col_idx), font=header_font, fill=blue_fill, border=border)
-
-    sec_rows = [
-        ("Critical Vulnerabilities", report.security.critical),
-        ("High Vulnerabilities", report.security.high),
-        ("Medium Vulnerabilities", report.security.medium),
-        ("Low Vulnerabilities", report.security.low),
-        ("Secret Alerts (Gitleaks)", report.security.secrets),
-        ("SAST Gate (Semgrep)", report.security.sast_status),
-        ("Dependency Gate (Trivy)", report.security.trivy_status),
-        ("DAST Gate (OWASP ZAP)", report.security.dast_status),
-    ]
-    for offset, (label, val) in enumerate(sec_rows, start=8):
-        c1 = dash.cell(row=offset, column=4, value=label)
-        c2 = dash.cell(row=offset, column=5, value=val)
-        _style_cell(c1, font=bold_font, border=border)
-        _style_cell(c2, font=bold_font, align=Alignment(horizontal="center"), border=border)
-    _add_status_cf(dash, "E13:E15")
-
-    # Charts on Dashboard
-    pie = PieChart()
-    pie.title = "Overall Check Distribution"
-    pie_data = Reference(dash, min_col=2, min_row=9, max_row=12)
-    pie_cats = Reference(dash, min_col=1, min_row=9, max_row=12)
-    pie.add_data(pie_data, titles_from_data=False)
-    pie.set_categories(pie_cats)
-    pie.width = 13
-    pie.height = 10
-    dash.add_chart(pie, "A17")
-
-    sec_bar = BarChart()
-    sec_bar.title = "Security Findings by Severity"
-    sec_data = Reference(dash, min_col=5, min_row=7, max_row=12)
-    sec_cats = Reference(dash, min_col=4, min_row=8, max_row=12)
-    sec_bar.add_data(sec_data, titles_from_data=True)
-    sec_bar.set_categories(sec_cats)
-    sec_bar.legend = None
-    sec_bar.width = 15
-    sec_bar.height = 10
-    dash.add_chart(sec_bar, "D17")
-
-    _auto_fit_columns(dash, min_width=18, max_width=45)
+    _auto_fit_columns(es, min_width=16, max_width=52)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(output_path)
 
 
 def write_summary_json(report: ReportData, out_json: Path) -> None:
-    counts = {"PASS": 0, "FAIL": 0, "SKIP": 0, "BLOCKED": 0}
+    counts = {s: 0 for s in ALLOWED_STATUSES}
     for rows in report.records_by_sheet.values():
         for r in rows:
             counts[r.status] = counts.get(r.status, 0) + 1
     executed = counts["PASS"] + counts["FAIL"]
-    pass_pct = (counts["PASS"] / executed * 100.0) if executed > 0 else 0.0
+    pass_pct: float | str = round((counts["PASS"] / executed) * 100.0, 2) if executed > 0 else "N/A"
+    blocked_total = counts["BLOCKED"] + counts["NOT CONFIGURED"] + counts["NOT AVAILABLE"]
+
     summary = {
         "run_id": report.run_id,
+        "workflow_run_url": report.workflow_run_url,
         "commit_sha": report.commit_sha,
         "branch": report.branch,
         "timestamp": report.timestamp,
         "total_duration": report.total_duration,
+        "total_suites": len(report.suite_statuses),
         "total_cases": sum(counts.values()),
+        "total_executed_tests": executed,
         "passed": counts["PASS"],
         "failed": counts["FAIL"],
-        "skipped": counts["SKIP"],
-        "blocked": counts["BLOCKED"],
-        "pass_percentage": round(pass_pct, 2),
+        "skipped": counts["SKIPPED"],
+        "blocked": blocked_total,
+        "blocked_breakdown": {
+            "BLOCKED": counts["BLOCKED"],
+            "NOT CONFIGURED": counts["NOT CONFIGURED"],
+            "NOT AVAILABLE": counts["NOT AVAILABLE"],
+        },
+        "pass_percentage": pass_pct,
+        "android_build_status": report.android_build_status,
+        "web_build_status": report.web_build_status,
+        "suite_statuses": report.suite_statuses,
         "security": {
             "critical": report.security.critical,
             "high": report.security.high,
             "medium": report.security.medium,
             "low": report.security.low,
+            "info": report.security.info,
             "secrets": report.security.secrets,
             "sast_status": report.security.sast_status,
             "trivy_status": report.security.trivy_status,
@@ -1663,47 +1690,94 @@ def write_summary_json(report: ReportData, out_json: Path) -> None:
         },
         "quality_gate": report.quality_gate_status,
         "quality_gate_reasons": report.quality_gate_reasons,
-        "defect_count": len(report.defects),
+        "defect_count": len(report.issues),
     }
+    out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate SmartQueue CI/CD Excel report.")
+    parser = argparse.ArgumentParser(description="Generate SmartQueue_Test_Report.xlsx.")
     parser.add_argument("--reports-dir", required=True, help="Directory with CI tool outputs")
     parser.add_argument("--repo-root", default=".", help="Repository root directory")
-    parser.add_argument("--output", required=True, help="Output .xlsx file path")
+    parser.add_argument("--output", default="SmartQueue_Test_Report.xlsx", help="Output .xlsx file path")
     parser.add_argument("--summary-json", default="", help="Optional summary JSON output path")
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", "local-run"))
+    parser.add_argument("--run-url", default="", help="Latest workflow run URL")
     parser.add_argument("--commit-sha", default=os.environ.get("GITHUB_SHA", "local"))
     parser.add_argument("--branch", default=os.environ.get("GITHUB_REF_NAME", "main"))
     parser.add_argument("--total-duration", default="N/A")
-    parser.add_argument(
-        "--allow-high-waiver",
-        action="store_true",
-        help="Explicitly allow High-severity alerts if documented approval was provided",
-    )
+    parser.add_argument("--allow-high-waiver", action="store_true")
     args = parser.parse_args()
 
     reports_dir = Path(args.reports_dir)
     repo_root = Path(args.repo_root)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
+    run_url = args.run_url.strip()
+    if not run_url:
+        srv = os.environ.get("GITHUB_SERVER_URL", "").strip()
+        repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        if srv and repo and args.run_id and args.run_id != "local-run":
+            run_url = f"{srv}/{repo}/actions/runs/{args.run_id}"
+        else:
+            run_url = "https://github.com/shashankbheemavarapu/Smart-Queue/actions"
+
     report = ReportData(
         run_id=args.run_id,
+        workflow_run_url=run_url,
         commit_sha=args.commit_sha,
         branch=args.branch,
         timestamp=now_iso,
         total_duration=args.total_duration,
     )
 
-    parse_flutter_machine_tests(reports_dir / "flutter_test_machine.ndjson", report, now_iso)
-    parse_flutter_analyze(reports_dir, report, now_iso)
-    parse_semgrep(reports_dir, report, now_iso)
-    parse_gitleaks(reports_dir, report, now_iso)
-    parse_trivy_and_dependencies(reports_dir, repo_root, report, now_iso)
-    parse_dast(reports_dir, report, now_iso)
-    parse_builds_and_environment_gates(reports_dir, report, now_iso)
+    parse_flutter_tests(reports_dir, report, now_iso)
+    parse_node_functions_tests(reports_dir, report, now_iso)
+    _parse_external_suite(
+        reports_dir,
+        report,
+        now_iso,
+        sheet_name="Selenium Tests",
+        suite_label="Selenium browser tests",
+        report_filename="selenium_report.json",
+        status_filename="selenium_status.json",
+        default_id="SEL-001",
+        default_name="Selenium WebDriver End-to-End Browser Suite",
+        default_status="NOT CONFIGURED",
+        default_notes="No Selenium browser test suite is configured in the repository.",
+        default_source="Selenium WebDriver",
+    )
+    _parse_external_suite(
+        reports_dir,
+        report,
+        now_iso,
+        sheet_name="Appium Tests",
+        suite_label="Appium Android tests",
+        report_filename="appium_report.json",
+        status_filename="appium_status.json",
+        default_id="APP-001",
+        default_name="Appium Android Mobile Device Automation Suite",
+        default_status="NOT AVAILABLE",
+        default_notes="Appium mobile automation & Android device farm are not available on hosted GitHub Actions runners.",
+        default_source="Appium",
+    )
+    _parse_external_suite(
+        reports_dir,
+        report,
+        now_iso,
+        sheet_name="Load Tests",
+        suite_label="Load and performance tests",
+        report_filename="load_report.json",
+        status_filename="load_status.json",
+        default_id="LOAD-001",
+        default_name="Load & Stress Testing Suite (Staging Only)",
+        default_status="NOT CONFIGURED",
+        default_notes="No staging load test harness configured; live Firebase and Overpass endpoints are excluded from stress testing.",
+        default_source="Load Runner",
+    )
+    parse_security_and_static(reports_dir, repo_root, report, now_iso)
+    parse_builds_and_performance(reports_dir, report, now_iso)
     evaluate_quality_gates(report, allow_high_waiver=args.allow_high_waiver)
 
     out_xlsx = Path(args.output)

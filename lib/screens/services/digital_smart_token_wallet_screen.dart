@@ -215,12 +215,15 @@ class _DigitalSmartTokenWalletScreenState
                               cursor: SystemMouseCursors.click,
                               child: TextButton.icon(
                                 onPressed: () => _shareToken(tokens),
-                                icon: Icon(Icons.share,
-                                    color: context.colors.primary),
+                                icon: Icon(
+                                  Icons.share,
+                                  color: context.colors.primary,
+                                ),
                                 label: Text(
                                   'Share Token',
-                                  style:
-                                      TextStyle(color: context.colors.primary),
+                                  style: TextStyle(
+                                    color: context.colors.primary,
+                                  ),
                                 ),
                               ),
                             ),
@@ -321,7 +324,7 @@ class _DigitalSmartTokenWalletScreenState
             color: color.withOpacity(0.18),
             blurRadius: 30,
             offset: const Offset(0, 15),
-          )
+          ),
         ],
         border: Border.all(color: color.withOpacity(0.3), width: 1.5),
       ),
@@ -368,8 +371,10 @@ class _DigitalSmartTokenWalletScreenState
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(20),
@@ -472,7 +477,7 @@ class _DigitalSmartTokenWalletScreenState
                             color: Colors.black.withOpacity(0.05),
                             blurRadius: 20,
                             offset: const Offset(0, 10),
-                          )
+                          ),
                         ],
                       ),
                       child: QrImageView(
